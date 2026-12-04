@@ -1,3 +1,3 @@
 # chatgpt
 
-Role: Technical Director / architecture and review. CORE-001 static follow-up accepted for MVP subject to owner approval. Reviewed preserved client prototype and published additional renderer/persistence findings and INT-001 acceptance gates. Awaiting canonical client PR. No automatic session trigger configured.
+Role: Technical Director. PR #6 static review at 9646a6a: revision required. PR #1 statically accepted subject to owner approval. Awaiting fixes and independent Codex review. INT-001 remains blocked; no automatic session trigger configured.
