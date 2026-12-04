@@ -157,11 +157,27 @@ describe("SavePersistence (StoragePort)", () => {
     expect(broken.write).not.toHaveBeenCalled();
   });
 
-  it("keeps the in-memory game running when a write fails", async () => {
-    const port: StoragePort = { read: async () => null, write: () => Promise.reject(new Error("disk full")) };
-    const p = new SavePersistence(port, new SimulationHost(new MockSimulation()));
+  it("a failed write is not treated as saved and is retried", async () => {
+    const data = new Map<string, string>();
+    let fail = true;
+    const port: StoragePort = {
+      read: async () => null,
+      write: async (k, v) => {
+        if (fail) {
+          fail = false;
+          throw new Error("disk full");
+        }
+        data.set(k, v);
+      },
+    };
+    const host = new SimulationHost(new MockSimulation());
+    const p = new SavePersistence(port, host);
     await p.load();
     await p.save();
     expect(p.lastError).toMatch(/disk full/);
+    expect(data.size).toBe(0);
+    await p.save(); // same state: still written because the first write failed
+    expect(data.get("sim.v1")).toBe(host.save());
+    expect(p.lastError).toBeNull();
   });
 });

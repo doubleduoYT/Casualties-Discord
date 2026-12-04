@@ -77,8 +77,12 @@ export interface RendererOptions {
 interface Node {
   aid: string;
   id: number | null;
+  /** Props the native node is known to have (mounted or acknowledged by a successful update). */
   sent: Record<string, unknown>;
-  pending: Record<string, unknown>;
+  /** Props we want the node to have. Never cleared, so nothing is lost on failure or rebind. */
+  desired: Record<string, unknown>;
+  /** Set after the first id resolution; later resolutions are rebinds. */
+  bound: boolean;
 }
 
 interface Sprite {
@@ -203,7 +207,9 @@ export class PhoenixRenderer implements RenderBackend {
     };
     if (this.opts.pixelate) imageProps[PROP.pixelate] = true;
     s.container.sent = { ...containerProps };
+    s.container.desired = { ...containerProps };
     s.image.sent = { ...imageProps };
+    s.image.desired = { ...imageProps };
     try {
       s.remover = this.px.ui.mount!("root", { kind: "view", props: containerProps, children: [{ kind: "image", props: imageProps }] });
     } catch (err) {
@@ -283,7 +289,7 @@ export class PhoenixRenderer implements RenderBackend {
   // ------------------------------------------------------------ internals
 
   private node(aid: string): Node {
-    const n: Node = { aid, id: null, sent: {}, pending: {} };
+    const n: Node = { aid, id: null, sent: {}, desired: {}, bound: false };
     this.byAid.set(aid, n);
     return n;
   }
@@ -291,10 +297,23 @@ export class PhoenixRenderer implements RenderBackend {
   private resolve(aid: string, id: number) {
     const n = this.byAid.get(aid);
     if (!n || n.id === id) return;
+    this.unbind(n);
     n.id = id;
-    // A (re)created native node starts from the props we mounted, so only
-    // changes made since then need sending.
+    // First resolution: the node has exactly the props we mounted. Any later
+    // resolution is a rebind to a node whose state we cannot know, so every
+    // desired prop (including the atlas uri) is sent again.
+    if (n.bound) n.sent = {};
+    n.bound = true;
     for (const [sid, s] of this.sprites) if (s.container === n) this.nodeToSprite.set(id, sid);
+  }
+
+  /** Forgets a node id so events for it are ignored and it is looked up again. */
+  private unbind(n: Node) {
+    if (n.id !== null && this.nodeToSprite.has(n.id)) {
+      const sid = this.nodeToSprite.get(n.id)!;
+      if (this.sprites.get(sid)?.container === n) this.nodeToSprite.delete(n.id);
+    }
+    n.id = null;
   }
 
   private resolvePendingIds() {
@@ -322,7 +341,7 @@ export class PhoenixRenderer implements RenderBackend {
     Object.assign(s.state, d);
     const st = s.state;
     const atlas = s.desc.atlas;
-    const c = s.container.pending;
+    const c = s.container.desired;
     c[PROP.hidden] = !st.visible;
     if (!st.visible) return;
     c[PROP.translateX] = round(st.x, 0.5);
@@ -333,7 +352,7 @@ export class PhoenixRenderer implements RenderBackend {
     c[PROP.opacity] = round(Math.max(0, Math.min(1, st.opacity)), 0.02);
     const frame = Math.max(0, Math.min(atlas.frameCount - 1, Math.floor(st.frame)));
     const ratio = s.w / atlas.frameWidth;
-    const i = s.image.pending;
+    const i = s.image.desired;
     i[PROP.translateX] = -(frame % atlas.cols) * atlas.frameWidth * ratio;
     i[PROP.translateY] = -Math.floor(frame / atlas.cols) * atlas.frameHeight * ratio;
     if (s.atlasDirty) {
@@ -344,26 +363,32 @@ export class PhoenixRenderer implements RenderBackend {
     }
   }
 
+  /**
+   * Sends desired props that differ from acknowledged ones. The acknowledged
+   * cache is committed only after `ui.update` returns (it is `void` in
+   * phoenix.d.ts; failure is a throw). On failure nothing is acknowledged,
+   * the id is dropped and looked up again, and the next bind resends all.
+   */
   private flushNode(n: Node) {
-    if (n.id === null) return; // keep pending until the node id is known
+    if (n.id === null) return; // keep desired state until the node id is known
     const out: Record<string, unknown> = {};
     let any = false;
-    for (const k in n.pending) {
-      const v = n.pending[k];
+    for (const k in n.desired) {
+      const v = n.desired[k];
       if (n.sent[k] !== v) {
         out[k] = v;
-        n.sent[k] = v;
         any = true;
       }
     }
-    n.pending = {};
     if (!any) return;
     try {
       this.updateCalls++;
       this.px.ui.update!(n.id, out);
+      Object.assign(n.sent, out);
     } catch (err) {
       this.px.log.warn("update failed", String(err));
-      n.id = null; // node likely recreated; look it up again
+      this.unbind(n);
+      n.sent = {};
     }
   }
 

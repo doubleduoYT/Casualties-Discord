@@ -178,6 +178,15 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
     get diskWrites() {
       return diskWrites;
     },
+    /** Simulates the host recreating a node: same props, new id. Returns the new id. */
+    recreateNode(id: number) {
+      const n = nodes.get(id)!;
+      nodes.delete(id);
+      const nid = nextId++;
+      nodes.set(nid, { ...n, id: nid, props: { ...n.props } });
+      for (const w of nodeWatchers) if ((n.props.accessibilityId as string)?.startsWith(w.prefix)) w.cb({ id: nid, accessibilityId: n.props.accessibilityId as string });
+      return nid;
+    },
     /** Presses a settings button from the most recent settings.define call. */
     settingsButton(key: string) {
       const spec = settingsSchemas.at(-1)?.[key] as { type: string; onPress?: () => void } | undefined;
@@ -193,9 +202,9 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
     unload() {
       for (const u of unloads) u();
     },
-    emitView(event: string, node: number, payload: unknown = {}) {
+    emitView(event: string, node: number, payload: unknown = {}, accessibilityId?: string | null) {
       const n = nodes.get(node);
-      const ev: ViewEvent = { node, event, payload, accessibilityId: (n?.props.accessibilityId as string) ?? null };
+      const ev: ViewEvent = { node, event, payload, accessibilityId: accessibilityId !== undefined ? accessibilityId : ((n?.props.accessibilityId as string) ?? null) };
       for (const h of eventHandlers.get(event) ?? []) h(ev);
     },
     emitGateway(name: string, payload: unknown) {

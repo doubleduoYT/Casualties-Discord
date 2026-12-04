@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PhoenixRenderer, PROP } from "../../src/phoenix/renderer";
 import { SpriteLibrary } from "../../src/client/sprites/library";
 import type { TouchInput } from "../../src/client/render/backend";
@@ -149,5 +149,55 @@ describe("PhoenixRenderer", () => {
   it("refuses to start without the hooks permission", () => {
     const fake = createFakePhoenix({ hooks: false });
     expect(() => new PhoenixRenderer(fake.px, { idPrefix: "x.", pixelate: false, fallbackBounds: { width: 1, height: 1 } })).toThrow(/hooks/);
+  });
+
+  it("review R1: a failed update loses nothing; desired props and atlas reach the node after rebind", () => {
+    const { fake, r, sprites, tick } = setup();
+    const ember = new SpriteLibrary(2).get({ palette: "ember" });
+    const id = r.createSprite({ atlas: sprites.body, layer: 20, interactive: true, label: "b", width: 60, height: 60 });
+    r.update(id, { x: 10, y: 20, frame: 0, visible: true });
+    r.commit();
+    const img = fake.nodeByAid("cdx.t.s1.img")!;
+    const realUpdate = fake.px.ui.update!;
+    let failNext = true;
+    const spy = vi.spyOn(fake.px.ui, "update").mockImplementation((node, props) => {
+      if (failNext && node === img.id) {
+        failNext = false;
+        throw new Error("node gone");
+      }
+      realUpdate(node, props);
+    });
+    r.setAtlas(id, ember.body);
+    r.update(id, { x: 50, opacity: 0.5 });
+    r.commit(); // image update throws
+    expect(img.props.uri).not.toBe(ember.body.uri);
+    r.commit(); // unchanged desired state, id unknown: nothing sent yet
+    tick(250);
+    r.commit(); // id looked up again via find(); everything resent
+    expect(fake.nodeByAid("cdx.t.s1.img")!.props.uri).toBe(ember.body.uri);
+    const c = fake.nodeByAid("cdx.t.s1")!;
+    expect(c.props.translateX).toBe(50);
+    expect(c.props.opacity).toBe(0.5);
+    spy.mockRestore();
+  });
+
+  it("review R2: rebinding drops the old node id; events for it are ignored", () => {
+    const { fake, r, sprites } = setup();
+    const touches: TouchInput[] = [];
+    r.onTouch((t) => touches.push(t));
+    const id = r.createSprite({ atlas: sprites.body, layer: 20, interactive: true, label: "b" });
+    r.update(id, { x: 5, visible: true });
+    r.commit();
+    const oldId = fake.nodeByAid("cdx.t.s1")!.id;
+    const newId = fake.recreateNode(oldId);
+    fake.emitView("press", oldId, {}, null);
+    expect(touches).toHaveLength(0);
+    fake.emitView("press", newId);
+    expect(touches).toHaveLength(1);
+    // the replacement node receives the full desired state
+    r.update(id, { x: 5 });
+    r.commit();
+    expect(fake.nodes.get(newId)!.props.translateX).toBe(5);
+    expect(fake.nodes.get(newId)!.props.hidden).toBe(false);
   });
 });

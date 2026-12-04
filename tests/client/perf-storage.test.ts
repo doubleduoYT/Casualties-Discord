@@ -49,6 +49,29 @@ describe("DebouncedStore", () => {
   });
 });
 
+describe("DebouncedStore retry (review: codex)", () => {
+  it("keeps a failed write pending and retries it on the next flush", () => {
+    const fake = createFakePhoenix();
+    const realSet = fake.px.storage.set;
+    let fail = true;
+    fake.px.storage.set = (k, v) => {
+      if (fail) {
+        fail = false;
+        throw new Error("disk busy");
+      }
+      realSet(k, v);
+    };
+    const st = new DebouncedStore(fake.px.storage, 30);
+    st.write("client.v1", { v: 1, petX: 10 });
+    st.flush();
+    expect(fake.px.storage.get("client.v1")).toBeUndefined();
+    expect(st.lastError).toMatch(/disk busy/);
+    st.flush();
+    expect(fake.px.storage.get("client.v1")).toEqual({ v: 1, petX: 10 });
+    expect(st.writes).toBe(1);
+  });
+});
+
 describe("SpriteLibrary cache", () => {
   it("encodes once per palette and evicts least recently used", () => {
     const lib = new SpriteLibrary(2, 2);

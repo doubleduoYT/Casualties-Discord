@@ -91,6 +91,24 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     h2.stop();
   });
 
+  it("a failed initial read blocks periodic and unload saves of the simulation (review R3)", async () => {
+    const fake = createFakePhoenix();
+    fake.px.storage.set(SIM_SAVE_KEY, mockSave({ condition: "sleeping" }));
+    const realGet = fake.px.storage.get;
+    fake.px.storage.get = ((k: string) => {
+      if (k === SIM_SAVE_KEY) throw new Error("io error");
+      return realGet(k);
+    }) as typeof realGet;
+    const h = startPlugin(fake.px);
+    expect((await h.debug.ready).kind).toBe("unavailable");
+    for (let i = 0; i < 40; i++) {
+      await fake.wake();
+    }
+    h.stop();
+    await tick();
+    expect(fake.store.get(SIM_SAVE_KEY)).toBe(mockSave({ condition: "sleeping" }));
+  });
+
   it("rejects oversized saves without parsing them", async () => {
     const fake = createFakePhoenix();
     fake.px.storage.set(SIM_SAVE_KEY, "x".repeat(70_000));
