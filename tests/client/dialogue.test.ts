@@ -38,6 +38,19 @@ describe("local pet dialogue", () => {
     expect(()=>parseCustomDialogue(" ".repeat(32769))).toThrow();
     expect(parseCustomDialogue('{"diaGlobal":{"__proto__":["x"],"pet":["<b>plain</b>"]}}')).toEqual({pet:["<b>plain</b>"]});
   });
+  it("does not restart a line on repeated priority events, but permits a distinct priority event", () => {
+    const d = new DialogueEngine({beingDragged:["Hold on!"],fell:["Ouch!"]});
+    expect(d.trigger("beingDragged", true)).toBe(true);
+    for (let i = 0; i < 30; i++) {
+      expect(d.trigger("beingDragged", true)).toBe(false);
+      d.tick(.04);
+    }
+    expect(d.frame().text).toBe("Hold on!");
+    expect(d.frame().typing).toBe(false);
+    expect(d.trigger("fell", true)).toBe(true);
+    expect(d.tick(1).text).toBe("Ouch!");
+  });
+
   it("selects care dialogue from read-only mood inputs", () => {
     expect(moodTrigger({satiety:80,hydration:10,energy:90,happiness:90})).toBe("thirsty");
     expect(moodTrigger({satiety:80,hydration:80,energy:90,happiness:90})).toBe("HappyPassive");
