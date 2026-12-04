@@ -122,7 +122,14 @@ export interface VoiceStatePayload {
   channel_id?: string | null;
 }
 
-export function getPhoenix(): PhoenixApi | null {
-  const g = globalThis as { phoenix?: PhoenixApi };
-  return g.phoenix ?? null;
+// Sunbird compiles the entire bundle as Function("phoenix", source) and
+// invokes it with a per-plugin API. It does NOT install a global property.
+// Source: pinned crates/runtime/src/js/mod.rs, compile() and plugin load.
+declare const phoenix: PhoenixApi;
+
+export function getPhoenix(): PhoenixApi {
+  if (typeof phoenix === "undefined" || !phoenix) {
+    throw new Error("Casualties: Discord: missing injected Phoenix API");
+  }
+  return phoenix;
 }

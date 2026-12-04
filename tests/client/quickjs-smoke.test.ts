@@ -170,7 +170,11 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
       };
 
       run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES]));
-      run(readFileSync(bundlePath, "utf8"));
+      // Match Sunbird's real loader: Function("phoenix", source)(api).
+      // The fake initially exposes an API solely to hand it into this wrapper.
+      // Remove the global before evaluating the bundle to catch silent no-op entry bugs.
+      run(`(function(api) { delete globalThis.phoenix; new Function("phoenix", ${JSON.stringify(readFileSync(bundlePath, "utf8"))})(api); })(globalThis.phoenix)`);
+      expect(run("typeof globalThis.phoenix")).toBe("undefined");
       pump();
 
       expect(run("__stats.errors")).toEqual([]);
