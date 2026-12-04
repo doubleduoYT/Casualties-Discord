@@ -17,6 +17,7 @@ import { SimulationHost, type OutcomeEvent } from "../client/sim/simulationHost"
 import { PALETTE_IDS } from "../client/sprites/palettes";
 import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
+import { formatDiag, runRendererDiagnostic, type DiagReport } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
 import type { SimulationProvider } from "./provider";
@@ -39,6 +40,8 @@ export interface PluginHandle {
     ready: Promise<LoadOutcome>;
     frames: number;
     attachedEvents: string[];
+    /** Last renderer diagnostic report (CLIENT-003), if one ran. */
+    lastDiag: DiagReport | null;
   };
 }
 
@@ -47,6 +50,10 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   const store = new DebouncedStore(px.storage, 30);
   const savedLocale = store.read<Locale>(LOCALE_KEY);
   const i18n = new I18n(savedLocale ?? "en");
+  /** Unique per load; every node we mount carries it. */
+  const idPrefix = `cdx.${Math.floor(Math.random() * 1e9).toString(36)}.`;
+  let diagRunning = false;
+  let lastDiag: DiagReport | null = null;
 
   // ---------------------------------------------------------- simulation
   // The core (or, until INT-001, the mock) owns all gameplay state. The
@@ -85,6 +92,27 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
           px.ui.toast(i18n.t(outcome.ok ? "save.discarded" : "save.discardFailed"));
         });
       },
+      rendererDiagnostic: () => {
+        if (diagRunning || stopped) {
+          if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
+          return;
+        }
+        diagRunning = true;
+        px.ui.toast(i18n.t("diag.running"));
+        const body = library.get({ palette: "slate" }).body;
+        void runRendererDiagnostic(px, {
+          idPrefix,
+          atlasUri: body.uri,
+          atlasFrame: { width: body.frameWidth, height: body.frameHeight, atlasWidth: body.width, atlasHeight: body.height },
+          isStopped: () => stopped,
+        }).then((r) => {
+          diagRunning = false;
+          lastDiag = r;
+          const summary = formatDiag(r);
+          px.log.info("[device-validation] renderer-diag", summary, ...r.errors);
+          if (!stopped) px.ui.toast(i18n.t("diag.result", { summary }));
+        });
+      },
     }),
   ) as unknown as SettingsValues;
 
@@ -116,7 +144,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   const library = new SpriteLibrary(3);
   try {
     renderer = new PhoenixRenderer(px, {
-      idPrefix: `cdx.${Math.floor(Math.random() * 1e9).toString(36)}.`,
+      idPrefix,
       pixelate: true,
       fallbackBounds: { width: 360, height: 740 },
       onFirstGesturePayload: (ev, payload) => {
@@ -334,6 +362,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       persistence,
       menus: menus!,
       ready,
+      get lastDiag() {
+        return lastDiag;
+      },
       get frames() {
         return frames;
       },

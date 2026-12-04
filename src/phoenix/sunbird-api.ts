@@ -72,6 +72,8 @@ export interface Ui {
   find?(match: NodeMatch): number[];
   onNode?(match: NodeMatch, handler: (node: NodeInfo) => void): Remover;
   onEvent?(event: string, handler: (ev: ViewEvent) => boolean | void, options?: { intercept?: boolean }): Remover;
+  /** Root view id from the Mirror, or null before the host has drawn one (js/view.rs `root` -> patches::root_id). */
+  root?(): number | null;
 }
 
 export interface Storage {

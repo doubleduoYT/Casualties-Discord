@@ -87,5 +87,10 @@
   "save.discarded": "Started fresh. The new progress was saved.",
   "save.discardFailed": "Could not replace the old save. Saving will be retried.",
   "settings.discardSave": "Discard unreadable save",
-  "settings.discardSave.desc": "Only needed if loading failed. Replaces the old save with a new pet."
+  "settings.discardSave.desc": "Only needed if loading failed. Replaces the old save with a new pet.",
+  "settings.rendererDiag": "Renderer diagnostic (10 s)",
+  "settings.rendererDiag.desc": "Shows three test shapes near the top-left for 10 seconds: a magenta square, a candy icon and the pet. Tell us which ones you saw.",
+  "diag.running": "Diagnostic: look near the top-left for a magenta square, a candy icon and the pet (10 s).",
+  "diag.result": "Diagnostic finished: {summary}",
+  "diag.busy": "The diagnostic is already running."
 }

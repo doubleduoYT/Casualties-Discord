@@ -156,3 +156,57 @@ INT-001 once PR #1 merges:
 3. Run `npm run test:all` and `npm run build:production`, which includes the mock guard.
 
 Then DEVICE-001.
+
+## 10. CLIENT-003 (#13): pet invisible on device (branch `claude/client-003`, base `59a7d16`)
+### Source evidence at Sunbird `9823d96`. Not a device result.
+- **What `ui.mount` gives us:** it returns only a remover. Its ops leave the worker through `bridge::apply_ops`, which calls `GuestHost.invoke` through the saved original JNI table (`jvm.rs` `table()`). So they never pass the `PatchSink`, and never reach `mirror.apply`.
+- **What we can't do with mounted nodes:**
+  - `ui.find`, `ui.onNode` and `ui.node` never see them.
+  - View events on them carry `accessibilityId: null`.
+  - `ui.update` is fire-and-forget, so a successful call proves nothing on screen.
+- **Why the pet is invisible:** the renderer mounts its sprites with `hidden: true` and waits for ids it can never learn. This matches the device symptom.
+- **Root:** `open_mount` drops a root mount with only a log warning when there is no root. `ui.root()` exists and is now typed as optional.
+- Full trace: issue #13 comment 7415492672.
+
+### Changes on this branch
+- `src/phoenix/diagnostic.ts` (new), run from a settings button "Renderer diagnostic (10 s)". It mounts three separate visible static shapes:
+  - **A:** a magenta `view`, `background` as an ARGB I64, as in Sunbird's `settings/cards.rs`;
+  - **B:** an `image` with `res://ic_mana_candy`;
+  - **C:** an `image` with the pet atlas data URI.
+- It checks `ui.root()` first and does not mount without a root.
+- It reports counts only: root, mount ok, `find`/`onNode` hits, and `layout` events with a null aid of matching size. It writes one toast and one `[device-validation] renderer-diag` log line.
+- It removes everything after 10 s or on unload. The pet renderer is unchanged.
+- `PROP.background` was added; it is in `props.in`.
+- `tests/client/fakes/fakePhoenix.ts`: new `mirror: "sunbird"` mode, faithful to the source above:
+  - mounts are applied on the next wake;
+  - a mount with no root is dropped;
+  - `find`/`onNode` can't see mounted nodes, and their events have a null aid.
+- `tests/client/renderer-sunbird.test.ts`:
+  - diagnostic: visible shapes, `find`/`onNode` = 0, cleanup, root-null, early stop, settings button;
+  - a characterisation test showing that the current pet renderer stays hidden in this model. That is the known bug, and the test should be inverted when the fix lands.
+
+### Tests actually executed
+- `tsc` passes. `test:all`: vitest 127 passed, 1 skipped (the obsolete placeholder that #12 removes); core 10/10. Both builds pass.
+- Ad-hoc, not committed: the production bundle under the injected `Function("phoenix", src)` wrapper in QuickJS. Pressing the button gives 0 errors, accepts every prop, and removes all 5 diagnostic nodes afterwards.
+
+### What I need from the owner (device)
+Install the preview or production build from this branch, open the plugin settings and press "Renderer diagnostic (10 s)". Then report:
+1. which of these were visible: magenta square, candy icon, pet;
+2. the final toast text.
+
+How to read the result:
+
+| Result | Likely cause |
+| --- | --- |
+| A, B and C visible, `find=0` | The mount works; the problem is id discovery (as the source predicts). Next step: static fallback. |
+| A visible, C not | Data-URI decode |
+| None visible, root found | Coordinates or z-order |
+| `root=null` | Root timing |
+
+### Fix proposal (after the device result; coordinate first)
+- **Static fallback:**
+  - mount the pet visible, after `ui.root()` is non-null;
+  - take taps through the mount's `onPress` callback;
+  - change pose only by a throttled remount on discrete state changes, never per frame;
+  - no movement or animation for now.
+- **Upstream request:** `ui.mount` should return the created ids, or `open_mount` ops should be indexed in the Mirror. No guessing ids from `next_id` order or from layout sizes.
