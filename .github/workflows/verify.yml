@@ -24,3 +24,16 @@ jobs:
       - run: npm run test:all
       - run: npm run build:plugin
       - run: npm run build:production
+      - name: Package device-test candidates
+        run: |
+          cd dist
+          sha256sum casualties-discord.js casualties-discord-preview.js > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-device-test-${{ github.sha }}
+          path: |
+            dist/casualties-discord.js
+            dist/casualties-discord-preview.js
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

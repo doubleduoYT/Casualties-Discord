@@ -80,8 +80,10 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       discardSave: () => {
         if (!persistence.writesBlocked) return;
         persistence.allowOverwrite();
-        void persistence.save();
-        px.ui.toast(i18n.t("save.discarded"));
+        void persistence.save().then((outcome) => {
+          if (stopped) return;
+          px.ui.toast(i18n.t(outcome.ok ? "save.discarded" : "save.discardFailed"));
+        });
       },
     }),
   ) as unknown as SettingsValues;
