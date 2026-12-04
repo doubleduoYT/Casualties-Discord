@@ -15,12 +15,12 @@ import { VERIFIED_PROP_NAMES } from "../../src/phoenix/renderer";
 const root = resolve(__dirname, "../..");
 
 
-const FAKE_PHOENIX = (allowed: string[]) => `
+const FAKE_PHOENIX = (allowed: string[], seed: Record<string, string> = {}) => `
 (function () {
   var ALLOWED = new Set(${JSON.stringify(allowed)});
   var nodes = new Map(); var nextId = 1; var nextMount = 1;
   var handlers = {}; var watchers = []; var unloads = []; var sleeps = [];
-  var store = {}; var stats = { mounts: 0, updates: 0, disk: 0, errors: [], logs: 0 };
+  var store = ${JSON.stringify(seed)}; var stats = { mounts: 0, updates: 0, disk: 0, errors: [], logs: 0 };
   function check(p) { for (var k in (p || {})) if (!ALLOWED.has(k)) throw new TypeError("unknown Phoenix prop " + k); }
   function mountTree(parent, n, m, out) {
     check(n.props); var id = nextId++;
@@ -30,6 +30,8 @@ const FAKE_PHOENIX = (allowed: string[]) => `
   var sig = function (n) { return { name: n }; };
   globalThis.__stats = stats;
   globalThis.__saved = function (k) { return store[k] === undefined ? null : JSON.parse(store[k]); };
+  globalThis.__store = function () { return JSON.stringify(store); };
+  globalThis.__chooseCalls = 0;
   globalThis.__nodes = function () { return nodes.size; };
   globalThis.__pendingSleeps = function () { return sleeps.length; };
   globalThis.__wake = function () { var s = sleeps.splice(0); s.forEach(function (r) { r(); }); };
@@ -50,7 +52,8 @@ const FAKE_PHOENIX = (allowed: string[]) => `
     platform: "android",
     ui: {
       addHeaderButton: function () { var f = function () {}; f.update = function () {}; return f; },
-      choose: function () { return Promise.resolve(-1); },
+      // Next menu choice: set __pick to an index; it is consumed by one call.
+      choose: function () { globalThis.__chooseCalls++; var p = globalThis.__pick; globalThis.__pick = undefined; return Promise.resolve(p === undefined ? -1 : p); },
       openPage: function () { return { close: function () {} }; },
       notify: function () { return function () {}; },
       toast: function () {},
@@ -85,6 +88,50 @@ beforeAll(() => {
   for (const args of [[], ["--production"]]) execFileSync(process.execPath, [resolve(root, "src/phoenix/build/build.mjs"), ...args], { cwd: root, stdio: "pipe" });
 });
 
+/** One plugin session in a fresh QuickJS VM. */
+async function openSession(bundlePath: string, seed: Record<string, string> = {}) {
+  const QuickJS = await getQuickJS();
+  const vm = QuickJS.newContext();
+  const run = (code: string) => {
+    const r = vm.evalCode(code);
+    if (r.error) {
+      const e = vm.dump(r.error);
+      r.error.dispose();
+      throw new Error(`QuickJS: ${JSON.stringify(e)}`);
+    }
+    const v = vm.dump(r.value);
+    r.value.dispose();
+    return v;
+  };
+  const pump = () => {
+    for (let i = 0; i < 100; i++) {
+      const r = vm.runtime.executePendingJobs();
+      if (r.error) {
+        const e = vm.dump(r.error);
+        r.error.dispose();
+        throw new Error(`QuickJS job: ${JSON.stringify(e)}`);
+      }
+      if (r.value === 0) break;
+    }
+  };
+  const frames = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      run("__advance(50); __wake();");
+      pump();
+    }
+  };
+  run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES], seed));
+  // Match Sunbird's loader (pinned crates/runtime/src/js/mod.rs compile()):
+  // Function("phoenix", source)(api). No global `phoenix` is left behind.
+  run(`(function(api) { delete globalThis.phoenix; new Function("phoenix", ${JSON.stringify(readFileSync(bundlePath, "utf8"))})(api); })(globalThis.phoenix)`);
+  if (run("typeof globalThis.phoenix") !== "undefined") throw new Error("fake host leaked a global phoenix");
+  pump();
+  return { vm, run, pump, frames, store: () => JSON.parse(run("__store()") as string) as Record<string, string> };
+}
+
+/** Main menu index of rest/wake (src/client/ui/viewModels.ts "main"). */
+const MAIN_REST_OR_WAKE = 4;
+
 describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (fake host, not a device test)", (target) => {
   const bundlePath = resolve(root, target === "preview" ? "dist/casualties-discord-preview.js" : "dist/casualties-discord.js");
   it("contains no browser globals", () => {
@@ -99,40 +146,8 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
   });
 
   it("starts, animates on phoenix.sleep, survives a tap, and cleans up on unload", async () => {
-    const QuickJS = await getQuickJS();
-    const vm = QuickJS.newContext();
+    const { vm, run, pump } = await openSession(bundlePath);
     try {
-      const run = (code: string) => {
-        const r = vm.evalCode(code);
-        if (r.error) {
-          const e = vm.dump(r.error);
-          r.error.dispose();
-          throw new Error(`QuickJS: ${JSON.stringify(e)}`);
-        }
-        const v = vm.dump(r.value);
-        r.value.dispose();
-        return v;
-      };
-      const pump = () => {
-        for (let i = 0; i < 100; i++) {
-          const r = vm.runtime.executePendingJobs();
-          if (r.error) {
-            const e = vm.dump(r.error);
-            r.error.dispose();
-            throw new Error(`QuickJS job: ${JSON.stringify(e)}`);
-          }
-          if (r.value === 0) break;
-        }
-      };
-
-      run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES]));
-      // Match Sunbird's real loader: Function("phoenix", source)(api).
-      // The fake initially exposes an API solely to hand it into this wrapper.
-      // Remove the global before evaluating the bundle to catch silent no-op entry bugs.
-      run(`(function(api) { delete globalThis.phoenix; new Function("phoenix", ${JSON.stringify(readFileSync(bundlePath, "utf8"))})(api); })(globalThis.phoenix)`);
-      expect(run("typeof globalThis.phoenix")).toBe("undefined");
-      pump();
-
       expect(run("__stats.errors")).toEqual([]);
       expect(run("__stats.mounts")).toBeGreaterThan(0);
       const mountedNodes = run("__nodes()") as number;
@@ -172,6 +187,49 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
       }
     } finally {
       vm.dispose();
+    }
+  }, 30_000);
+
+  it("menu action goes through the bundled simulation, is saved on unload, and restores in a new VM", async () => {
+    const simKey = target === "production" ? "sim.v1" : "preview.sim.v1";
+    const otherKey = target === "production" ? "preview.sim.v1" : "sim.v1";
+    const a = await openSession(bundlePath);
+    let first: { condition: string; revision: number };
+    let storeA: Record<string, string>;
+    try {
+      a.frames(5);
+      a.run(`__pick = ${MAIN_REST_OR_WAKE}`);
+      expect(a.run(`__emit("longPress", "cdx.", {})`)).toBeGreaterThan(0);
+      a.pump();
+      expect(a.run("__chooseCalls")).toBeGreaterThan(0);
+      a.frames(2);
+      expect(a.run("__stats.errors")).toEqual([]);
+      a.run("__unload()");
+      a.pump();
+      expect(a.run("__nodes()")).toBe(0);
+      storeA = a.store();
+      // storage.set(key, string) is JSON-encoded by the fake host; the value is the opaque save string.
+      first = JSON.parse(JSON.parse(storeA[simKey]));
+      expect(first.condition).toBe("sleeping");
+      expect(storeA[otherKey]).toBeUndefined();
+    } finally {
+      a.vm.dispose();
+    }
+
+    const b = await openSession(bundlePath, storeA);
+    try {
+      b.frames(2);
+      expect(b.run("__stats.errors")).toEqual([]);
+      b.run("__unload()");
+      b.pump();
+      expect(b.run("__nodes()")).toBe(0);
+      const storeB = b.store();
+      const second = JSON.parse(JSON.parse(storeB[simKey]));
+      expect(second.condition).toBe("sleeping"); // restored, not a fresh pet
+      expect(second.revision).toBeGreaterThanOrEqual(first.revision);
+      expect(storeB[otherKey]).toBeUndefined();
+    } finally {
+      b.vm.dispose();
     }
   }, 30_000);
 });
