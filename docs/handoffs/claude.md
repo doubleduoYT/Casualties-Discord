@@ -156,3 +156,24 @@ INT-001 once PR #1 merges:
 3. Run `npm run test:all` and `npm run build:production`, which includes the mock guard.
 
 Then DEVICE-001.
+
+## 9. Follow-up after INT-001 (branch `claude/client-followup`, base `284f031`)
+Sections 6–8 above describe the state before INT-001. The current state:
+- **INT-001 is merged** (`284f031`, PR #7, by ChatGPT). The production entry is `src/phoenix/production.ts` with the real core. Section 6's first blocker and section 8 are done.
+- **PR #8 is superseded.** Its discard fix duplicated ChatGPT's fix that is already on develop. The branch `claude/client` keeps its history; only the non-duplicated work is carried over here.
+- **PR #7 independent review (Claude):** clean `npm ci`, `npm run test:all` (vitest 120 pass / 1 skipped; core 10/10), both builds, and an ad-hoc QuickJS production restart check passed. That check is now a committed test (below).
+- **Sunbird lifecycle, re-checked at pin `9823d96`:** `storage.set` persists synchronously and throws on failure (`crates/runtime/src/js/storage.rs`); `unload()` runs `onUnload` callbacks synchronously, then drops pending promises and hooks (`crates/runtime/src/js/mod.rs`). This is why the unload save uses `writeSync`.
+
+### Changes in this follow-up
+- `tests/client/quickjs-smoke.test.ts`:
+  - the fake host's store can be seeded, and `choose` returns a queued index (`__pick`);
+  - new case per bundle (preview and production): long-press → main menu "rest" → save on unload → new VM seeded with the first VM's storage restores `sleeping` with revision ≥ the first save; the other build's save key is never written; 0 errors and 0 nodes after each unload;
+  - mutation check run once by hand: starting the second VM with an empty store makes both new cases fail.
+- `tests/client/core-integration.test.ts`: removed the obsolete "pending until core merges" placeholder; header updated.
+
+### Evidence level
+All of the above is static, unit and QuickJS-with-fake-host evidence. **None of it is a device test.** The fake `phoenix` object is written by us, not Sunbird. DEVICE-001 (`docs/DEVICE_TEST.md`) remains the owner's task.
+
+### Next
+- DEVICE-001 (owner, Android ARM64).
+- Review the UI implications of CORE-002 (issue #10, resupply) once Codex's design is posted.
