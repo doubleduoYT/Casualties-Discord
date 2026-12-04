@@ -1,0 +1,19 @@
+{
+  "name": "casualties-discord",
+  "version": "0.1.0-alpha",
+  "private": true,
+  "description": "Unofficial Casualties: Unknown fan plugin for Discord Phoenix (Sunbird).",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:client": "vitest run tests/client",
+    "build:plugin": "node src/phoenix/build/build.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "quickjs-emscripten": "^0.31.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
