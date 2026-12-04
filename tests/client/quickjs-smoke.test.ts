@@ -121,7 +121,10 @@ async function openSession(bundlePath: string, seed: Record<string, string> = {}
     }
   };
   run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES], seed));
-  run(readFileSync(bundlePath, "utf8"));
+  // Match Sunbird's loader (pinned crates/runtime/src/js/mod.rs compile()):
+  // Function("phoenix", source)(api). No global `phoenix` is left behind.
+  run(`(function(api) { delete globalThis.phoenix; new Function("phoenix", ${JSON.stringify(readFileSync(bundlePath, "utf8"))})(api); })(globalThis.phoenix)`);
+  if (run("typeof globalThis.phoenix") !== "undefined") throw new Error("fake host leaked a global phoenix");
   pump();
   return { vm, run, pump, frames, store: () => JSON.parse(run("__store()") as string) as Record<string, string> };
 }
@@ -143,40 +146,8 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
   });
 
   it("starts, animates on phoenix.sleep, survives a tap, and cleans up on unload", async () => {
-    const QuickJS = await getQuickJS();
-    const vm = QuickJS.newContext();
+    const { vm, run, pump } = await openSession(bundlePath);
     try {
-      const run = (code: string) => {
-        const r = vm.evalCode(code);
-        if (r.error) {
-          const e = vm.dump(r.error);
-          r.error.dispose();
-          throw new Error(`QuickJS: ${JSON.stringify(e)}`);
-        }
-        const v = vm.dump(r.value);
-        r.value.dispose();
-        return v;
-      };
-      const pump = () => {
-        for (let i = 0; i < 100; i++) {
-          const r = vm.runtime.executePendingJobs();
-          if (r.error) {
-            const e = vm.dump(r.error);
-            r.error.dispose();
-            throw new Error(`QuickJS job: ${JSON.stringify(e)}`);
-          }
-          if (r.value === 0) break;
-        }
-      };
-
-      run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES]));
-      // Match Sunbird's real loader: Function("phoenix", source)(api).
-      // The fake initially exposes an API solely to hand it into this wrapper.
-      // Remove the global before evaluating the bundle to catch silent no-op entry bugs.
-      run(`(function(api) { delete globalThis.phoenix; new Function("phoenix", ${JSON.stringify(readFileSync(bundlePath, "utf8"))})(api); })(globalThis.phoenix)`);
-      expect(run("typeof globalThis.phoenix")).toBe("undefined");
-      pump();
-
       expect(run("__stats.errors")).toEqual([]);
       expect(run("__stats.mounts")).toBeGreaterThan(0);
       const mountedNodes = run("__nodes()") as number;
