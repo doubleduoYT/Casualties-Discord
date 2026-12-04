@@ -8,7 +8,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:client": "vitest run tests/client",
     "build:plugin": "node src/phoenix/build/build.mjs",
-    "test": "vitest run"
+    "build:production": "node src/phoenix/build/build.mjs --production",
+    "test": "npm run typecheck && npm run test:client",
+    "test:core": "tsc --strict --target es2023 --lib es2023 --module commonjs --skipLibCheck --outDir dist/core-test src/core/index.ts && echo '{\"type\":\"commonjs\"}' > dist/core-test/package.json && CORE_BUILD=\"$PWD/dist/core-test\" node --test tests/core/*.test.cjs",
+    "test:all": "npm run test && npm run test:core"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

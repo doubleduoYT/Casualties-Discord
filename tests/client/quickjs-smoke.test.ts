@@ -1,5 +1,5 @@
 /**
- * Runs the BUILT bundle (dist/casualties-discord.js) inside a QuickJS VM via
+ * Runs the BUILT preview bundle (dist/casualties-discord-preview.js) inside a QuickJS VM via
  * quickjs-emscripten. This checks that the bundle parses and runs on QuickJS
  * with no DOM / timers / btoa, and that it talks to `phoenix` the way the
  * renderer expects. It is NOT Sunbird: the `phoenix` object below is a
@@ -13,7 +13,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { VERIFIED_PROP_NAMES } from "../../src/phoenix/renderer";
 
 const root = resolve(__dirname, "../..");
-const bundlePath = resolve(root, "dist/casualties-discord.js");
+const bundlePath = resolve(root, "dist/casualties-discord-preview.js");
 
 const FAKE_PHOENIX = (allowed: string[]) => `
 (function () {
@@ -92,6 +92,7 @@ describe("built bundle on QuickJS (static, not a device test)", () => {
       expect(src.includes(g), g).toBe(false);
     expect(src.startsWith("// @description")).toBe(true);
     expect(src).toMatch(/\/\/ @permissions\s+hooks/);
+    expect(src).toMatch(/@description \[PREVIEW/);
   });
 
   it("starts, animates on phoenix.sleep, survives a tap, and cleans up on unload", async () => {

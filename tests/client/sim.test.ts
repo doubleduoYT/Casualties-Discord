@@ -180,4 +180,63 @@ describe("SavePersistence (StoragePort)", () => {
     expect(data.get("sim.v1")).toBe(host.save());
     expect(p.lastError).toBeNull();
   });
+
+  it("save() reports truthful outcomes; fail once, then the newest state wins", async () => {
+    const data = new Map<string, string>();
+    let fail = true;
+    const port: StoragePort = {
+      read: async () => null,
+      write: async (k, v) => {
+        if (fail) {
+          fail = false;
+          throw new Error("eio");
+        }
+        data.set(k, v);
+      },
+    };
+    const host = new SimulationHost(new MockSimulation());
+    const p = new SavePersistence(port, host);
+    expect(await p.save()).toEqual({ ok: false, reason: "not-loaded" });
+    await p.load();
+    expect(await p.save()).toMatchObject({ ok: false, reason: "write-failed" });
+    expect(p.hasUnsavedChanges).toBe(true);
+    host.dispatch({ type: "rest" });
+    expect(await p.save()).toEqual({ ok: true, written: true });
+    expect(JSON.parse(data.get("sim.v1")!).condition).toBe("sleeping");
+    expect(p.hasUnsavedChanges).toBe(false);
+    expect(await p.save()).toEqual({ ok: true, written: false });
+  });
+
+  it("saveFinal writes synchronously when the host allows it, then refuses further writes", async () => {
+    const data = new Map<string, string>();
+    const port = {
+      read: async () => null,
+      write: async (k: string, v: string) => void data.set(k, v),
+      writeSync: (k: string, v: string) => void data.set(k, v),
+    };
+    const host = new SimulationHost(new MockSimulation());
+    const p = new SavePersistence(port, host);
+    await p.load();
+    host.dispatch({ type: "rest" });
+    expect(p.saveFinal()).toEqual({ ok: true, written: true });
+    expect(JSON.parse(data.get("sim.v1")!).condition).toBe("sleeping");
+    host.dispatch({ type: "wake" });
+    expect(await p.save()).toEqual({ ok: false, reason: "stopped" });
+    expect(JSON.parse(data.get("sim.v1")!).condition).toBe("sleeping");
+  });
+
+  it("saveFinal respects a protected (rejected) save", async () => {
+    const data = new Map([["sim.v1", "bad"]]);
+    const port = { read: async (k: string) => data.get(k) ?? null, write: async () => undefined, writeSync: (k: string, v: string) => void data.set(k, v) };
+    const p = new SavePersistence(port, new SimulationHost(new MockSimulation()));
+    await p.load();
+    expect(p.saveFinal()).toEqual({ ok: false, reason: "blocked" });
+    expect(data.get("sim.v1")).toBe("bad");
+  });
+
+  it("the mock refuses saves it did not write (it can never adopt a real core save)", () => {
+    const real = JSON.stringify({ ...new MockSimulation().snapshot(), pendingMicros: 0 });
+    expect(new MockSimulation().load(real)).toMatchObject({ ok: false, reason: "invalid-save" });
+    expect(new MockSimulation().load(mockSave()).ok).toBe(true);
+  });
 });

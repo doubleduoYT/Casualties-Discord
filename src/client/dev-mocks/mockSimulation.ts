@@ -8,8 +8,8 @@
  * `oat-bar` / `water-flask`, reasons such as `out-of-stock`) so the same UI
  * paths are exercised. All numbers are placeholders, not game design.
  *
- * Imported only by src/phoenix/simulationProvider.ts and tests. INT-001
- * replaces it with the real core; nothing else needs to change.
+ * Imported only by previewProvider.ts (preview build) and tests. INT-001
+ * adds the production entry with the real core; this file is never bundled there.
  */
 import { CONTRACT_VERSION, type ActionResult, type PetAction, type PetCondition, type PetSnapshot, type PetStats, type SimulationPort } from "../../shared/contract";
 
@@ -107,10 +107,14 @@ export class MockSimulation implements SimulationPort {
     return JSON.stringify({ ...this.snapshot(), mock: true });
   }
 
-  /** Accepts its own saves and test fixtures shaped like a v1 snapshot. */
+  /**
+   * Accepts only its own saves (marked `mock: true`), so it can never adopt a
+   * real core save. Preview builds also use a separate storage key.
+   */
   load(serialized: string): ActionResult {
     try {
-      const d = JSON.parse(serialized) as Partial<PetSnapshot> | null;
+      const d = JSON.parse(serialized) as (Partial<PetSnapshot> & { mock?: unknown }) | null;
+      if (!d || d.mock !== true) return this.fail("invalid-save");
       const conds: PetCondition[] = ["awake", "sleeping", "incapacitated", "dead"];
       if (!d || d.schemaVersion !== CONTRACT_VERSION || !d.stats || !conds.includes(d.condition as PetCondition) || !Array.isArray(d.inventory)) return this.fail("invalid-save");
       const stats = { ...this.s.stats };
@@ -142,6 +146,7 @@ export function mockSave(over: { stats?: Partial<PetStats>; condition?: PetCondi
   const base = new MockSimulation().snapshot();
   return JSON.stringify({
     ...base,
+    mock: true,
     stats: { ...base.stats, ...over.stats },
     condition: over.condition ?? base.condition,
     inventory: over.inventory ?? base.inventory,

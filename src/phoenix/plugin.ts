@@ -12,14 +12,14 @@ import { frameIntervalMs, LifecycleHeuristic } from "../client/perf/adaptive";
 import { PetController } from "../client/pet/petController";
 import { SpriteLibrary } from "../client/sprites/library";
 import type { MotionSettings } from "../client/anim/tween";
-import { SavePersistence, type LoadOutcome } from "../client/sim/persistence";
+import { SavePersistence, saveKeyFor, type LoadOutcome } from "../client/sim/persistence";
 import { SimulationHost, type OutcomeEvent } from "../client/sim/simulationHost";
 import { PALETTE_IDS } from "../client/sprites/palettes";
 import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
 import { PhoenixRenderer } from "./renderer";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
-import { createSimulation } from "./simulationProvider";
+import type { SimulationProvider } from "./provider";
 import { DebouncedStore, PhoenixStoragePort, STORAGE_KEYS, type ClientSave } from "./storage";
 import type { PhoenixApi, Remover } from "./sunbird-api";
 
@@ -42,7 +42,7 @@ export interface PluginHandle {
   };
 }
 
-export function startPlugin(px: PhoenixApi): PluginHandle {
+export function startPlugin(px: PhoenixApi, provider: SimulationProvider): PluginHandle {
   const removers: Remover[] = [];
   const store = new DebouncedStore(px.storage, 30);
   const savedLocale = store.read<Locale>(LOCALE_KEY);
@@ -51,9 +51,8 @@ export function startPlugin(px: PhoenixApi): PluginHandle {
   // ---------------------------------------------------------- simulation
   // The core (or, until INT-001, the mock) owns all gameplay state. The
   // client only schedules time, dispatches actions and persists save().
-  const provider = createSimulation();
   const sim = new SimulationHost(provider.port);
-  const persistence = new SavePersistence(new PhoenixStoragePort(px.storage), sim);
+  const persistence = new SavePersistence(new PhoenixStoragePort(px.storage), sim, saveKeyFor(provider.isMock));
   const clientSave: ClientSave = store.read<ClientSave>(STORAGE_KEYS.client) ?? { v: 1 };
   const palette = () => (clientSave.palette && PALETTE_IDS.includes(clientSave.palette) ? clientSave.palette : "slate");
   const petName = () => i18n.t("pet.defaultName");
@@ -229,10 +228,17 @@ export function startPlugin(px: PhoenixApi): PluginHandle {
   // ---------------------------------------------------------- loop
   let stopped = false;
   let frames = 0;
-  let loaded = false;
-  const persist = () => {
-    // Never save before the old save was read: that would overwrite it.
-    if (loaded) void persistence.save();
+  // SavePersistence itself refuses to write before load() finished or while a
+  // rejected save is protected, so persist() is safe to call at any time.
+  const persist = (final = false) => {
+    if (final) {
+      const r = persistence.saveFinal();
+      if (!r.ok && r.reason !== "blocked" && r.reason !== "not-loaded") px.log.warn("final save not confirmed:", r.reason, r.error ?? "");
+    } else {
+      void persistence.save().then((r) => {
+        if (!r.ok && r.reason === "write-failed") px.log.warn("save failed, will retry:", r.error ?? "");
+      });
+    }
     const pos = pet?.getPosition();
     store.write(STORAGE_KEYS.client, { ...clientSave, v: 1, petX: pos?.x, lastSeenAt: Date.now() } satisfies ClientSave);
   };
@@ -248,7 +254,6 @@ export function startPlugin(px: PhoenixApi): PluginHandle {
       px.log.warn("save not loaded:", outcome.reason);
       px.ui.toast(i18n.t("save.rejected"));
     }
-    loaded = true;
     return outcome;
   })();
 
@@ -294,7 +299,7 @@ export function startPlugin(px: PhoenixApi): PluginHandle {
     if (stopped) return;
     stopped = true;
     try {
-      persist();
+      persist(true);
       store.flush();
     } catch (err) {
       px.log.warn("final save failed", String(err));

@@ -7,7 +7,7 @@
  * Keys are versioned; the client owns `client.*`, the simulation provider
  * receives its own namespace (`sim.*`) and decides its own format.
  */
-import type { StoragePort } from "../shared/contract";
+import type { SyncWritableStoragePort } from "../client/sim/persistence";
 import type { Storage } from "./sunbird-api";
 
 /** Client preferences only. The simulation save uses `SIM_SAVE_KEY` via `PhoenixStoragePort`. */
@@ -29,7 +29,7 @@ export interface ClientSave {
  * synchronous JSON (runtime/src/js/storage.rs); this wraps it in promises and
  * stores the core's opaque string as-is. `SavePersistence` serialises writes.
  */
-export class PhoenixStoragePort implements StoragePort {
+export class PhoenixStoragePort implements SyncWritableStoragePort {
   constructor(private readonly backing: Storage) {}
 
   async read(key: string): Promise<string | null> {
@@ -40,6 +40,11 @@ export class PhoenixStoragePort implements StoragePort {
   }
 
   async write(key: string, value: string): Promise<void> {
+    this.backing.set(key, value);
+  }
+
+  /** `phoenix.storage.set` is synchronous; used for the final save on unload. */
+  writeSync(key: string, value: string): void {
     this.backing.set(key, value);
   }
 }
