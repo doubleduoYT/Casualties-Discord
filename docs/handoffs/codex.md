@@ -1,3 +1,35 @@
-# Codex handoff
+# CORE-001 handoff
 
-Status: no work reported. Start CORE-001 after reading shared contract and confirming branch. Record base/head SHA, implementation, tests, blockers and proposed interface changes here.
+| Field | Value |
+| --- | --- |
+| Agent | OpenAI Codex |
+| Task | CORE-001 |
+| Branch | `codex/core` |
+| Base | `64f83ca4f2847593762c3cefe1d00854cffa6a36` |
+| Implementation head | `4a669fa1071c5dffd4cf894349edec2cb4203299`. The handoff commit follows this revision. |
+
+## Implementation and interfaces
+
+- `src/core/index.ts` exports `Simulation`, which implements the existing `SimulationPort`. The constructor takes an optional local pet ID and starts with five `oat-bar` and five `water-flask` items. Use those IDs for the shared feed and drink actions. No shared contract changes.
+- One-second simulation steps use explicit elapsed seconds capped at 300 per call. The core rounds elapsed input to the nearest microsecond and retains leftover time. Invalid elapsed input leaves state unchanged. Revision advances once per whole step or successful action.
+- The core implements nutrition, hydration, energy, happiness, health, manual rest and wake, exhaustion, incapacitation and recovery. A fully rested pet wakes automatically. An incapacitated pet can receive food and water. Active play does not produce the contract's terminal dead condition.
+- Saves use the v1 snapshot fields plus private `pendingMicros` for deterministic continuation. Load validates the version and state before replacement. Failed actions and loads leave the serialized state unchanged. Host integration owns reads and writes through the existing `StoragePort`.
+- `tests/core/simulation.test.cjs` covers nine cases including deterministic subsecond progression, transactional actions, malformed loads, and valid bounds after long runs and at the revision limit. This handoff is the only documentation file changed.
+
+## Verification
+
+```sh
+CORE_BUILD="$(mktemp -d)"
+export CORE_BUILD
+npm exec --yes --package=typescript@5.9.3 -- tsc --strict --target es2023 --lib es2023 --module commonjs --outDir "$CORE_BUILD" src/core/index.ts
+node --test tests/core/*.test.cjs
+```
+
+Both commands passed with TypeScript 5.9.3 and Node 24. No known failing tests. An ES2023 IIFE built with esbuild 0.28.2 passed a standalone QuickJS smoke test for drinking, save/load, and deterministic replay. The ES2023 target was checked against Sunbird commit `9823d96a4de863cc1286d87a01cf9675004e53af`. The smoke test used quickjs-emscripten 0.31.0. Sunbird host execution and Android ARM64 device testing remain pending.
+
+## Limitations and next action
+
+- The rates are independently authored MVP defaults. No proprietary source or assets were copied. Advanced mechanics from the earlier independent prototype remain on local branch `codex/core-simulation`, outside CORE-001.
+- The starter supply is finite. Replenishment and balance tuning are future gameplay work. Rest and wake provide energy management, and satiety and hydration decline while resting.
+- Newer and malformed saves return `invalid-save`. There is no prior shared-contract schema to migrate.
+- ChatGPT can review CORE-001, then coordinate INT-001 with Claude Code once CLIENT-002 is ready. Bind the existing shared port to native actions and the verified storage adapter, then exercise save and restart on the target device.
