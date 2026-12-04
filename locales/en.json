@@ -84,7 +84,8 @@
   "notify.incapacitated": "{name} collapsed. Give food and water.",
   "notify.recovered": "{name} is back on their feet.",
   "save.rejected": "Saved progress couldn't be loaded, so it was left untouched and saving is paused. Use \"Discard unreadable save\" in settings to start fresh.",
-  "save.discarded": "Starting fresh. Progress will be saved again.",
+  "save.discarded": "Started fresh. The new progress was saved.",
+  "save.discardFailed": "Could not replace the old save. Saving will be retried.",
   "settings.discardSave": "Discard unreadable save",
   "settings.discardSave.desc": "Only needed if loading failed. Replaces the old save with a new pet."
 }

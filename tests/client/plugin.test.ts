@@ -92,6 +92,31 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     h2.stop();
   });
 
+  it("reports discard failure truthfully and retries the replacement on the next save", async () => {
+    const fake = createFakePhoenix();
+    const original = '{"schemaVersion":99}';
+    fake.px.storage.set(PREVIEW_SAVE_KEY, original);
+    const h = startPlugin(fake.px, createPreviewProvider());
+    expect((await h.debug.ready).kind).toBe("rejected");
+    const realSet = fake.px.storage.set;
+    let fail = true;
+    fake.px.storage.set = ((key: string, value: unknown) => {
+      if (key === PREVIEW_SAVE_KEY && fail) {
+        fail = false;
+        throw new Error("disk write failed");
+      }
+      return realSet(key, value);
+    }) as typeof realSet;
+    fake.settingsButton("discardSave");
+    await tick();
+    expect(fake.toasts.at(-1)).toMatch(/Could not replace the old save/);
+    expect(fake.store.get(PREVIEW_SAVE_KEY)).toBe(original);
+    expect(h.debug.persistence.hasUnsavedChanges).toBe(true);
+    expect((await h.debug.persistence.save()).ok).toBe(true);
+    expect(new MockSimulation().load(fake.store.get(PREVIEW_SAVE_KEY) as string).ok).toBe(true);
+    h.stop();
+  });
+
   it("a failed initial read blocks periodic and unload saves of the simulation (review R3)", async () => {
     const fake = createFakePhoenix();
     fake.px.storage.set(PREVIEW_SAVE_KEY, mockSave({ condition: "sleeping" }));

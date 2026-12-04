@@ -1,5 +1,5 @@
 /**
- * Runs the BUILT preview bundle (dist/casualties-discord-preview.js) inside a QuickJS VM via
+ * Runs both BUILT preview and real-core production bundles inside a QuickJS VM via
  * quickjs-emscripten. This checks that the bundle parses and runs on QuickJS
  * with no DOM / timers / btoa, and that it talks to `phoenix` the way the
  * renderer expects. It is NOT Sunbird: the `phoenix` object below is a
@@ -13,7 +13,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { VERIFIED_PROP_NAMES } from "../../src/phoenix/renderer";
 
 const root = resolve(__dirname, "../..");
-const bundlePath = resolve(root, "dist/casualties-discord-preview.js");
+
 
 const FAKE_PHOENIX = (allowed: string[]) => `
 (function () {
@@ -29,6 +29,7 @@ const FAKE_PHOENIX = (allowed: string[]) => `
   }
   var sig = function (n) { return { name: n }; };
   globalThis.__stats = stats;
+  globalThis.__saved = function (k) { return store[k] === undefined ? null : JSON.parse(store[k]); };
   globalThis.__nodes = function () { return nodes.size; };
   globalThis.__pendingSleeps = function () { return sleeps.length; };
   globalThis.__wake = function () { var s = sleeps.splice(0); s.forEach(function (r) { r(); }); };
@@ -81,10 +82,11 @@ const FAKE_PHOENIX = (allowed: string[]) => `
 `;
 
 beforeAll(() => {
-  execFileSync(process.execPath, [resolve(root, "src/phoenix/build/build.mjs")], { cwd: root, stdio: "pipe" });
+  for (const args of [[], ["--production"]]) execFileSync(process.execPath, [resolve(root, "src/phoenix/build/build.mjs"), ...args], { cwd: root, stdio: "pipe" });
 });
 
-describe("built bundle on QuickJS (static, not a device test)", () => {
+describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (fake host, not a device test)", (target) => {
+  const bundlePath = resolve(root, target === "preview" ? "dist/casualties-discord-preview.js" : "dist/casualties-discord.js");
   it("contains no browser globals", () => {
     const src = readFileSync(bundlePath, "utf8");
     expect(existsSync(bundlePath)).toBe(true);
@@ -92,7 +94,8 @@ describe("built bundle on QuickJS (static, not a device test)", () => {
       expect(src.includes(g), g).toBe(false);
     expect(src.startsWith("// @description")).toBe(true);
     expect(src).toMatch(/\/\/ @permissions\s+hooks/);
-    expect(src).toMatch(/@description \[PREVIEW/);
+    if (target === "preview") expect(src).toMatch(/@description \[PREVIEW/);
+    else expect(src).not.toMatch(/@description \[PREVIEW/);
   });
 
   it("starts, animates on phoenix.sleep, survives a tap, and cleans up on unload", async () => {
@@ -152,6 +155,17 @@ describe("built bundle on QuickJS (static, not a device test)", () => {
       pump();
       expect(run("__nodes()")).toBe(0);
       expect(run("__stats.disk")).toBeGreaterThan(0); // state flushed on unload
+      if (target === "production") {
+        const saved = JSON.parse(run(`__saved("sim.v1")`) as string);
+        expect(saved.schemaVersion).toBe(1);
+        expect(saved.petId).toBe("pet-1");
+        expect(saved.revision).toBeGreaterThan(0);
+        expect(typeof saved.pendingMicros).toBe("number");
+        expect(run(`__saved("preview.sim.v1")`)).toBeNull();
+      } else {
+        expect(run(`__saved("sim.v1")`)).toBeNull();
+        expect(run(`__saved("preview.sim.v1")`)).not.toBeNull();
+      }
     } finally {
       vm.dispose();
     }
