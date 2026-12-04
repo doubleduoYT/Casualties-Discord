@@ -156,3 +156,10 @@ INT-001 once PR #1 merges:
 3. Run `npm run test:all` and `npm run build:production`, which includes the mock guard.
 
 Then DEVICE-001.
+
+## 9. Follow-up after PR #6 merged (branch `claude/client`, based on develop `af3080e`)
+- **INT-001 review:** independent review of PR #7 at `a447e70` found no blockers ([comment](https://github.com/doubleduoYT/Casualties-Discord/pull/7#issuecomment-7414710746)). Clean `npm ci`, `test:all` (vitest 120 pass and 1 skipped; core 10/10) and both builds all passed. An extra QuickJS check of the production bundle (native-menu action, then save, then restart) also passed.
+- **Sunbird host confirmed from source:** `storage.set` persists synchronously, and throws and rolls back on failure (`crates/runtime/src/js/storage.rs`). `unload()` runs `onUnload` synchronously and then drops pending promises (`crates/runtime/src/js/mod.rs`).
+- **Fixed (codex review of #7):** the "Discard unreadable save" toast now waits for a successful `SaveOutcome`. If the save fails, a localized failure toast appears and the next save retries. Test added.
+- **Removed:** the dead "pending" placeholder in `core-integration.test.ts`. The real-core tests now always run. `npx vitest run tests/client`: 118/118.
+- **After PR #7 merges, to avoid concurrent edits:** commit the QuickJS restart smoke case to `quickjs-smoke.test.ts`, and, if chatgpt agrees, make `publishBundle` delete a stale output when it rejects a build.
