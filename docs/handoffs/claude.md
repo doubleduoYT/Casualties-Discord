@@ -4,7 +4,7 @@
 - **Task ID:** client-rendering-v0.1 (initial client, rendering adapter and Phoenix plugin)
 - **Git branch:** `ccr-0f5875f1-i4mvsu`
 - **Base commit:** none. The repository was empty: no `main`, no `AGENTS.md`, `CLAUDE.md`, `docs/API_CONTRACT.md` or Codex handoff.
-- **Latest commit:** the head of `ccr-0f5875f1-i4mvsu`. Run `git log -1` for the hash.
+- **Latest commit:** `04a73fd` (code and tests); the docs commit follows it. Run `git log -1` for the hash.
 
 > **Validation status, in one line:** nothing here has been run on a phone.
 > Every result below comes from static analysis of Sunbird's source, from unit tests against a headless renderer and a fake `phoenix`, or from running the built bundle inside a QuickJS VM.
