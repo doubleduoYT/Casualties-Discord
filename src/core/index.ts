@@ -54,7 +54,7 @@ function decodeSave(value: unknown): State | undefined {
     stats[key] = stat;
   }
   const isUnresponsive = value.condition === "incapacitated" || value.condition === "dead";
-  if ((stats.health === 0) !== isUnresponsive) return;
+  if ((stats.health === 0) !== isUnresponsive || (value.condition === "awake" && stats.energy === 0)) return;
 
   const inventory: MutableEntry[] = [];
   for (const entry of value.inventory as unknown[]) {

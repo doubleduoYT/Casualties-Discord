@@ -116,6 +116,7 @@ test("unsupported or corrupt saves are rejected atomically", () => {
     JSON.stringify({ ...save, pendingMicros: 1_000_000 }),
     JSON.stringify({ ...save, revision: Number.MAX_SAFE_INTEGER + 1 }),
     JSON.stringify({ ...save, condition: "dead" }),
+    JSON.stringify({ ...save, condition: "awake", stats: { ...save.stats, energy: 0 } }),
     JSON.stringify({ ...save, stats: { ...save.stats, health: -1 } }),
     JSON.stringify({ ...save, stats: { ...save.stats, happiness: NaN } }),
     JSON.stringify({ ...save, inventory: [...save.inventory.slice(0, 1), save.inventory[0]] }),
@@ -138,4 +139,22 @@ test("long runs and revision limits preserve finite valid state", () => {
   simulation.tick(300);
   assert.equal(simulation.dispatch(feed).ok, false);
   assert.equal(simulation.save(), before);
+});
+
+test("repeated save and load preserves sleep state and exact replay", () => {
+  const uninterrupted = new Simulation();
+  let resumed = new Simulation();
+  uninterrupted.dispatch(rest);
+  resumed.dispatch(rest);
+  for (const seconds of [0.25, 0.75, 1.5, 70, 150.25, 20]) {
+    uninterrupted.tick(seconds);
+    resumed.tick(seconds);
+    const serialized = resumed.save();
+    resumed = new Simulation();
+    assert.equal(resumed.load(serialized).ok, true);
+    assert.equal(resumed.save(), serialized);
+    assert.equal(resumed.save(), uninterrupted.save());
+  }
+  assert.equal(resumed.snapshot().condition, "awake");
+  assert.equal(resumed.snapshot().revision, 243);
 });

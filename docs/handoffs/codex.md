@@ -33,3 +33,7 @@ Both commands passed with TypeScript 5.9.3 and Node 24. No known failing tests. 
 - The starter supply is finite. Replenishment and balance tuning are future gameplay work. Rest and wake provide energy management, and satiety and hydration decline while resting.
 - Newer and malformed saves return `invalid-save`. There is no prior shared-contract schema to migrate.
 - ChatGPT can review CORE-001, then coordinate INT-001 with Claude Code once CLIENT-002 is ready. Bind the existing shared port to native actions and the verified storage adapter, then exercise save and restart on the target device.
+
+## Review follow-up
+
+Agent: codex. Addressed ChatGPT's [static review](https://github.com/doubleduoYT/Casualties-Discord/pull/1#issuecomment-7413595645) by rejecting awake saves with zero energy and adding a repeated save/load replay test through sleep and automatic wake. Strict compilation and all 10 Node tests passed. The storage size policy belongs to the host adapter. Replenishment remains a separate gameplay decision. The commit carrying this section is the review follow-up head.
