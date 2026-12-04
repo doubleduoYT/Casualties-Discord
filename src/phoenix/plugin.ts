@@ -212,7 +212,8 @@ export function startPlugin(px: PhoenixApi): PluginHandle {
   activity = new DiscordActivityBridge();
   activity.enabled = settings.discordEvents;
   removers.push(activity.onRecord((k) => pet?.notice(k)));
-  const events = attachDiscordEvents(px, (k) => activity?.record(k), () => !!settings.discordEvents);
+  // `phoenix.on` returns no remover (phoenix.d.ts); listeners go inert after stop().
+  const events = attachDiscordEvents(px, (k) => activity?.record(k), () => !stopped && !!settings.discordEvents);
   px.log.info("discord events attached:", events.attached.join(", ") || "none");
 
   // ---------------------------------------------------------- notifications

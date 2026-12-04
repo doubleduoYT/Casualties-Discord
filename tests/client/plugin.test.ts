@@ -128,6 +128,27 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     h.stop();
   });
 
+  it("repeated start/stop leaves no nodes or view listeners, and nothing runs after stop (gate B)", async () => {
+    const fake = createFakePhoenix();
+    for (let round = 0; round < 3; round++) {
+      const h = startPlugin(fake.px);
+      await h.debug.ready;
+      for (let i = 0; i < 5; i++) await fake.wake();
+      h.stop();
+      await tick();
+      expect(fake.nodes.size).toBe(0);
+      for (const e of ["press", "longPress", "pan", "drag", "layout"] as const) expect(fake.hasEventHandlers(e), e).toBe(false);
+      const writes = fake.diskWrites;
+      const updates = fake.updates.length;
+      // Gateway listeners cannot be removed (phoenix.on returns nothing); they must be inert.
+      fake.emitGateway("messageCreate", { author: { id: "x" }, mentions: [] });
+      await fake.wake();
+      await tick();
+      expect(fake.diskWrites).toBe(writes); // no post-unload saves
+      expect(fake.updates.length).toBe(updates);
+    }
+  });
+
   it("falls back to menus only when the raw view tree is unavailable", async () => {
     const fake = createFakePhoenix({ hooks: false });
     const h = startPlugin(fake.px);

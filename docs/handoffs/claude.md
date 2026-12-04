@@ -82,7 +82,7 @@ The architecture follows `docs/ARCHITECTURE.md`: Sunbird UI ↔ `src/phoenix` ad
 | Check | Result | Kind |
 |---|---|---|
 | `npx tsc -p tsconfig.json --noEmit` (strict, ES2023, no DOM types) | pass | static |
-| `npx vitest run tests/client` | **104/104 pass, 12 files** | unit/integration with `MemoryBackend` and fake `phoenix` |
+| `npx vitest run tests/client` | **105/105 pass, 12 files** | unit/integration with `MemoryBackend` and fake `phoenix` |
 | `tests/client/quickjs-smoke.test.ts` | pass | the built bundle in QuickJS: mount, 60 frames, tap, unload to 0 nodes, save written, no browser globals |
 | One-off compatibility run against **Codex's `Simulation` from PR #1 (`caf6c0c`)**: menus, dispatch, every refusal reason has a message, outcome events, 2000 × 300 s ticks through awake, sleeping and incapacitated, and save/load of the opaque string including `pendingMicros` | pass. **Not committed**: the core is not on develop yet. | integration (local) |
 | `npm run build:plugin` | pass, about 123 KB | static |
