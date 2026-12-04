@@ -7,7 +7,7 @@
 // The production build inspects esbuild's module graph and FAILS if anything
 // from src/client/dev-mocks is bundled (INT-001 gate A).
 import { build } from "esbuild";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,9 +54,13 @@ export function bannerFor(target) {
 export function publishBundle(target, result, out) {
   const mocks = devMockInputs(result.metafile);
   if (target === "production" && mocks.length) {
+    rmSync(out, { force: true });
     throw new Error(`production bundle contains development mocks: ${mocks.join(", ")}`);
   }
-  if (result.outputFiles?.length !== 1) throw new Error("expected a single plugin output");
+  if (result.outputFiles?.length !== 1) {
+    rmSync(out, { force: true });
+    throw new Error("expected a single plugin output");
+  }
   writeFileSync(out, result.outputFiles[0].contents);
   return mocks;
 }
@@ -65,12 +69,14 @@ export async function buildPlugin(target = "preview", { minify = false } = {}) {
   const t = TARGETS[target];
   if (!t) throw new Error(`unknown target ${target}`);
   const entry = resolve(root, t.entry);
+  const out = resolve(root, t.out);
   if (!existsSync(entry)) {
+    rmSync(out, { force: true });
     throw new Error(`${t.entry} does not exist yet: the production entry is added by INT-001 after the core (PR #1) is merged.`);
   }
-  const out = resolve(root, t.out);
   mkdirSync(dirname(out), { recursive: true });
-  const result = await build({
+  try {
+    const result = await build({
     entryPoints: [entry],
     bundle: true,
     format: "iife",
@@ -83,9 +89,13 @@ export async function buildPlugin(target = "preview", { minify = false } = {}) {
     legalComments: "inline",
     metafile: true,
     write: false,
-  });
-  const mocks = publishBundle(target, result, out);
-  return { out, bytes: statSync(out).size, mocks };
+    });
+    const mocks = publishBundle(target, result, out);
+    return { out, bytes: statSync(out).size, mocks };
+  } catch (err) {
+    rmSync(out, { force: true });
+    throw err;
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -34,6 +34,9 @@ describe("plugin build (INT-001 gate A)", () => {
         metafile: { inputs: { "src/client/dev-mocks/mockSimulation.ts": {} } },
         outputFiles: [{ contents: Buffer.from("mock payload") }],
       };
+      expect(() => publishBundle("production", result, out)).toThrow(/development mocks/);
+      expect(existsSync(out)).toBe(false);
+      writeFileSync(out, "stale previous build");
       expect(() => publishBundle("production", result, out)).toThrow(/development mocks/);
       expect(existsSync(out)).toBe(false);
     } finally {
