@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import { MockSimulation, mockSave } from "../../src/client/dev-mocks/mockSimulation";
+import { SIM_SAVE_KEY } from "../../src/client/sim/persistence";
+import { startPlugin } from "../../src/phoenix/plugin";
+import { STORAGE_KEYS } from "../../src/phoenix/storage";
+import { createFakePhoenix } from "./fakes/fakePhoenix";
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+/** Main menu indices (src/client/ui/viewModels.ts "main"). */
+const MAIN = { status: 0, inventory: 1, feed: 2, drink: 3, restOrWake: 4 } as const;
+
+describe("plugin entry (fake Sunbird host, not a device)", () => {
+  it("starts, draws the pet, runs frames, opens menus, and unloads cleanly", async () => {
+    const fake = createFakePhoenix();
+    const h = startPlugin(fake.px);
+    expect(await h.debug.ready).toEqual({ kind: "fresh" });
+    expect(h.debug.pet).not.toBeNull();
+    expect(fake.nodesWithLabel("pet.body")).toHaveLength(1);
+    for (let i = 0; i < 20; i++) await fake.wake();
+    expect(h.debug.frames).toBeGreaterThan(5);
+    expect(fake.updates.length).toBeGreaterThan(0);
+
+    // long press on the pet opens the native menu; pick "Status"
+    fake.chooseQueue.push(MAIN.status);
+    fake.emitView("longPress", fake.nodesWithLabel("pet.body")[0].id);
+    await tick();
+    expect(fake.chooseCalls.length).toBe(1);
+    expect(fake.pages.at(-1)?.title).toMatch(/status/);
+
+    h.stop();
+    await tick();
+    expect(fake.nodes.size).toBe(0);
+    expect(typeof fake.store.get(SIM_SAVE_KEY)).toBe("string"); // opaque core string
+    expect(fake.store.has(STORAGE_KEYS.client)).toBe(true);
+    const frames = h.debug.frames;
+    await fake.wake();
+    expect(h.debug.frames).toBe(frames);
+  });
+
+  it("dispatches through the core and restores the saved state on the next load", async () => {
+    const fake = createFakePhoenix();
+    const h = startPlugin(fake.px);
+    await h.debug.ready;
+    fake.chooseQueue.push(MAIN.restOrWake);
+    fake.emitView("longPress", fake.nodesWithLabel("pet.body")[0].id);
+    await tick();
+    expect(fake.toasts.at(-1)).toBe("Done");
+    h.stop();
+    await tick();
+
+    const again = createFakePhoenix();
+    for (const [k, v] of fake.store) again.px.storage.set(k, v);
+    const h2 = startPlugin(again.px);
+    expect((await h2.debug.ready).kind).toBe("restored");
+    expect(h2.debug.sim.snapshot().condition).toBe("sleeping");
+    expect(h2.debug.pet!.presentation.sleeping).toBe(true);
+    h2.stop();
+  });
+
+  it("shows the core's refusal reason, localized", async () => {
+    const fake = createFakePhoenix();
+    fake.px.storage.set(SIM_SAVE_KEY, mockSave({ condition: "sleeping" }));
+    const h = startPlugin(fake.px);
+    await h.debug.ready;
+    await h.debug.menus.run({ kind: "dispatch", action: { type: "feed", itemId: "oat-bar" } });
+    expect(fake.toasts.at(-1)).toMatch(/asleep/i);
+    h.stop();
+  });
+
+  it("never overwrites a save the core rejected, until the user discards it", async () => {
+    const fake = createFakePhoenix();
+    fake.px.storage.set(SIM_SAVE_KEY, '{"schemaVersion":99}');
+    const writesBefore = fake.diskWrites;
+    const h = startPlugin(fake.px);
+    expect((await h.debug.ready).kind).toBe("rejected");
+    expect(fake.toasts.some((t) => /couldn't be loaded/.test(t))).toBe(true);
+    for (let i = 0; i < 5; i++) await fake.wake();
+    h.stop();
+    await tick();
+    expect(fake.store.get(SIM_SAVE_KEY)).toBe('{"schemaVersion":99}');
+    expect(h.debug.persistence.writesBlocked).toBe(true);
+    void writesBefore;
+
+    // Second run: the user presses "Discard unreadable save".
+    const h2 = startPlugin(fake.px);
+    await h2.debug.ready;
+    fake.settingsButton("discardSave");
+    await tick();
+    const saved = fake.store.get(SIM_SAVE_KEY) as string;
+    expect(new MockSimulation().load(saved).ok).toBe(true);
+    h2.stop();
+  });
+
+  it("rejects oversized saves without parsing them", async () => {
+    const fake = createFakePhoenix();
+    fake.px.storage.set(SIM_SAVE_KEY, "x".repeat(70_000));
+    const h = startPlugin(fake.px);
+    expect(await h.debug.ready).toEqual({ kind: "rejected", reason: "save-too-large" });
+    h.stop();
+  });
+
+  it("caps offline catch-up to one core tick (300 s)", async () => {
+    const fake = createFakePhoenix();
+    fake.px.storage.set(SIM_SAVE_KEY, mockSave());
+    fake.px.storage.set(STORAGE_KEYS.client, { v: 1, lastSeenAt: Date.now() - 10 * 3600_000 });
+    const h = startPlugin(fake.px);
+    await h.debug.ready;
+    // Mock advances revision once per simulated second.
+    expect(h.debug.sim.snapshot().revision).toBe(300);
+    h.stop();
+  });
+
+  it("falls back to menus only when the raw view tree is unavailable", async () => {
+    const fake = createFakePhoenix({ hooks: false });
+    const h = startPlugin(fake.px);
+    await h.debug.ready;
+    expect(h.debug.pet).toBeNull();
+    expect(fake.logs.some((l) => /menus only/.test(l))).toBe(true);
+    h.stop();
+  });
+
+  it("does not write to disk every frame", async () => {
+    const fake = createFakePhoenix();
+    const h = startPlugin(fake.px);
+    for (let i = 0; i < 30; i++) await fake.wake();
+    expect(fake.diskWrites).toBeLessThanOrEqual(1);
+    h.stop();
+  });
+});
