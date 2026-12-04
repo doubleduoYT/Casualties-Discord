@@ -10,3 +10,12 @@ No original game source or assets have been imported into this repository.
 | Phoenix Motion | Optional future integration | No dependency until actual interface and rights are known |
 
 Record path, upstream URL/commit, author, license, permission evidence and modifications before any reuse. Keep private permission evidence outside the public repo. No project-wide license has been selected yet.
+
+## Client provenance (appended by `claude`, CLIENT-001/002)
+
+| Path | Upstream / origin | License / permission | Modifications |
+|---|---|---|---|
+| `src/client/sprites/placeholderArt.ts` (pet, faces, effects) | Original procedural pixel art drawn in code by `claude` for this project | Project-owned; no third-party material | Placeholder only; not a Casualties: Unknown character; no image files committed |
+| `src/client/physics/body.ts`, `src/client/pet/petController.ts` (behaviour/tuning) | DeskSaw `c8fabd4fd250548458704bec0da2d7d751fa34a4`, `Scripts/impo/movement_handler.gd`, `behavior.gd`, `project.godot` | MIT, © 2026 dee-dee-catorce (root `LICENSE`); notice retained in file headers | Re-implemented in TypeScript; no file copied; no DeskSaw assets (its art is Casualties: Unknown art) |
+| `src/phoenix/sunbird-api.ts` | Interface subset written from Sunbird `9823d96a4de863cc1286d87a01cf9675004e53af` `crates/runtime/phoenix.d.ts` | Sunbird is EUPL-1.2; not vendored, own declarations only | Pinned reference only |
+| Menu icons `res://ic_mana_*` | Discord's built-in drawables, referenced by name at runtime | Not redistributed | None |

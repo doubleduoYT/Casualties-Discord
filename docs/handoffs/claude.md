@@ -1,3 +1,127 @@
-# Claude Code handoff
+# Claude Code handoff: CLIENT-001 / CLIENT-002
 
-Status: no work reported. Start CLIENT-001 after reading shared contract. Record pinned Sunbird revision, verified APIs, unsupported capabilities, branch/head SHA, probe/test results and blockers here.
+| Field | Value |
+|---|---|
+| Agent | `claude` (Claude Code, Client and Rendering Engineer) |
+| Tasks | CLIENT-001: Sunbird verification and native rendering prototype. CLIENT-002: placeholder pet, interaction UI, mock `SimulationPort`, storage adapter. |
+| Branch | `claude/client` |
+| Base | `64f83ca` (`develop`) |
+| Head | Run `git log -1 origin/claude/client`. The handoff commit is the branch tip. |
+| Earlier work | Branch `ccr-0f5875f1-i4mvsu` holds the first version, written before the shared contract existed. It is kept as-is. This branch ports that work onto `src/shared/contract.ts` and drops the self-proposed contract. |
+
+> **Validation level:** none of this has run on an Android device or inside Discord. The results below come from three kinds of check:
+> - **Static:** reading the source of pinned Sunbird and DeskSaw.
+> - **Unit/integration:** vitest against a headless renderer and a fake `phoenix` object.
+> - **Bundle-in-QuickJS:** the built plugin running in quickjs-emscripten.
+>
+> Every item marked **[device]** must be confirmed in DEVICE-001.
+
+## 1. Pinned upstream and verified facts (CLIENT-001)
+
+**Sunbird** is pinned at `9823d96a4de863cc1286d87a01cf9675004e53af` (EUPL-1.2). It is not vendored; `src/phoenix/sunbird-api.ts` holds our own type subset. Codex pinned the same commit.
+
+| Capability | Evidence (path in Sunbird) | Status |
+|---|---|---|
+| Plugin format: a single `.js` file with `// @description/@version/@author/@platform/@permissions` header lines. Can be installed from a raw GitHub `.js` URL. | `crates/runtime/src/update.rs` (`plugins/<name>.js`), `crates/runtime/src/installer.rs`, `crates/runtime/src/permissions.rs` | Verified statically. Our build emits exactly this (`npm run build:plugin`). |
+| Runtime: QuickJS with a 1 s CPU budget per entry and a shared heap limit. There is no DOM, no `setTimeout` and no `btoa`. `phoenix.sleep(ms)` is the only timer. | `crates/runtime/src/js/mod.rs` (`BUDGET`, `set_memory_limit`, interrupt handler); `crates/runtime/phoenix.d.ts` (`sleep`) | Verified statically. The frame loop is `await phoenix.sleep()`. |
+| Native view tree: `ui.mount(parent, MountNode)` returns only a remover. Also available: `ui.update(node, props)`, `ui.find`, `ui.onNode`, `ui.onEvent`. All need the `hooks` permission. | `crates/runtime/phoenix.d.ts` (`Ui` around line 1700), `crates/runtime/src/permissions.rs` | Verified statically. **No upstream plugin uses `ui.mount`** (the bundled plugins are WASM/Rust), so this path is untested by upstream **[device]**. |
+| Prop names are validated, and an unknown prop throws. | `crates/runtime-mobile/src/js/wire.rs` (`parse_props`), `crates/ui-mobile/src/props.in` | Verified statically. Every emitted prop is in `VERIFIED_PROP_NAMES`, and the test fake also throws on unknown props. |
+| Sprites: `image.uri` accepts `res://…` or a `data:image/png;base64,…` URI. Transform and opacity props exist (`translationX/Y`, `scaleX/Y`, `rotation`, `opacity`, `absolute`, `clip`, `zIndex`). | `crates/ui-mobile/src/props.in` | Names verified. Nearest-neighbour (`pixelate`), `zIndex` across mounts and the pivot point are **[device]**. |
+| Touch: `press`, `longPress`, `pan`/`drag` events through `ui.onEvent`. `pointerEvents: "none"` and `hitSlop` exist. | `props.in`, `phoenix.d.ts` | Event names verified. The **pan payload shape is undocumented**: we parse several shapes and log the first payload's keys with the `[device-validation]` tag **[device]**. |
+| Lifecycle: `phoenix.onUnload(cb)`. There are no app foreground/background events for plugins (`@app`/`@appInactive` are host-internal). | `phoenix.d.ts`; `docs/phoenix-356207.md` | Verified. We use a heuristic: UI silence or `sleep` overshoot only lowers the frame rate. |
+| Storage: `phoenix.storage` is synchronous per-plugin JSON, and every `set` persists to disk. | `crates/runtime/src/js/storage.rs`, `crates/runtime/src/atomic_file.rs` | Verified. It is wrapped as an async `StoragePort`. Writes go out every 30 s, on background and on unload. |
+| Phoenix Motion (native springs) is not exposed to JS. | runtime-mobile motion module | Not available. All animation is JS-driven. |
+| Desktop: the plugin uses `@platform mobile`, and the renderer needs the mobile view tree. | `permissions.rs`/header parsing | Desktop is unsupported. iOS is untested. |
+
+**DeskSaw** is pinned at `c8fabd4fd250548458704bec0da2d7d751fa34a4`. The root `LICENSE` is MIT (© 2026 dee-dee-catorce). `addons/soupik` has its own MIT licence, and `addons/godot-rapier2d` has third-party notices. **We copied no DeskSaw file.** Only behaviour (timings and constants) was re-implemented in TypeScript, credited in `src/client/physics/body.ts` and `src/client/pet/petController.ts`. No DeskSaw assets (`assets/`, `objectSpr`, `sounds`, …) were used. Its art is Casualties: Unknown art.
+
+### Feasibility verdict
+A native, non-overlay sprite pet is **feasible on paper**. Each sprite is its own small absolute view, so Discord stays touchable everywhere else. Release gates still open **[device]**:
+1. `ui.mount` under `"root"` draws above Discord's content.
+2. Data-URI PNGs render, and do so crisply.
+3. Touch passes through around the pet.
+4. The pan payload gives positions.
+5. Frame cost stays within budget.
+
+## 2. Implementation on `claude/client`
+
+The architecture follows `docs/ARCHITECTURE.md`: Sunbird UI ↔ `src/phoenix` adapter ↔ `src/client` pet controller ↔ `SimulationPort`.
+
+- **Shared contract only.** Everything consumes `src/shared/contract.ts` v1 unchanged. There are no client-side gameplay rules.
+  - `src/client/sim/simulationHost.ts` wraps a `SimulationPort`. It gives change notification, cosmetic outcome events (ate, drank, fellAsleep, wokeUp, incapacitated, recovered, refused) derived from results and condition changes, and the catch-up policy.
+  - `src/client/sim/persistence.ts` stores the core's opaque `save()` string verbatim through the async `StoragePort`, under one key (`sim.v1`). It follows the PR #1 review:
+    - writes are serialised, newest wins, and unchanged values are skipped;
+    - a rejected or unreadable save is never overwritten automatically; writes stay blocked until the user presses **Discard unreadable save**;
+    - saves over 64 KiB are refused before parsing.
+- **Mock:** `src/client/dev-mocks/mockSimulation.ts` (`MockSimulation implements SimulationPort`) is deliberately minimal and labelled DEVELOPMENT MOCK. It mirrors the core's public ids and reasons (`oat-bar`, `water-flask`, `out-of-stock`, …). Only `src/phoenix/simulationProvider.ts` imports it. The UI shows a "mock" banner.
+- **Rendering:** the `RenderBackend` interface is implemented by `PhoenixRenderer`, which uses native views, data-URI PNG atlases, per-node prop diffing and layout probes for screen bounds. `MemoryBackend` is the headless test version.
+- **Pet:** a DeskSaw-style behaviour port: wander, walk/run, jump, fall, landing squash, drag and throw, get-up, shock and sleep. Its visuals come **only** from the snapshot:
+  - `sleeping` → asleep; `incapacitated`/`dead` → down and still;
+  - low satiety or hydration → hungry face and sweat;
+  - low energy → tired idle;
+  - low health → limp walk.
+
+  Petting, dragging and throwing are cosmetic and never dispatch anything, because the contract has no such actions.
+- **UI (EN/KO):** native `ui.choose` / `ui.openPage` / `ui.toast` menus:
+  - status (5 stats, with "Fullness/Hydration" wording), inventory, feed, drink, rest/wake;
+  - client-only actions: pet, play, colours, show/hide.
+
+  Core refusal reasons appear as localized `reason.<code>` messages. Settings cover size, opacity, floor height, wander, animation speed, reduced motion, battery saver, max fps, Discord reactions, notifications, reset position and discard unreadable save.
+- **Discord events:** observe-only `phoenix.on`, for cosmetic reactions only, rate-limited to 3 per kind per 5 s.
+  - **Nothing goes to the simulation** (MVP: no Discord rewards).
+  - Message content is never read; a test traps it.
+  - User ids are compared in memory only to tell own messages from others, and never stored.
+- **Lifecycle and performance:**
+  - Adaptive fps (busy ≤ 24, idle 8, sleeping 3, hidden 0.5, background 1), halved by battery saver.
+  - Each frame calls `tick(dt)`.
+  - **Offline catch-up is deliberately capped at one 300 s core tick** (`DEFAULT_MAX_CATCH_UP_SECONDS`). A pet is never starved by hours the player did not see. This is a product decision for ChatGPT and the owner to confirm.
+  - Unload saves, removes every node and stops the loop.
+
+## 3. Tests actually executed (this branch)
+
+| Check | Result | Kind |
+|---|---|---|
+| `npx tsc -p tsconfig.json --noEmit` (strict, ES2023, no DOM types) | pass | static |
+| `npx vitest run tests/client` | **100/100 pass, 12 files** | unit/integration with `MemoryBackend` and fake `phoenix` |
+| `tests/client/quickjs-smoke.test.ts` | pass | the built bundle in QuickJS: mount, 60 frames, tap, unload to 0 nodes, save written, no browser globals |
+| One-off compatibility run against **Codex's `Simulation` from PR #1 (`caf6c0c`)**: menus, dispatch, every refusal reason has a message, outcome events, 2000 × 300 s ticks through awake, sleeping and incapacitated, and save/load of the opaque string including `pendingMicros` | pass. **Not committed**: the core is not on develop yet. | integration (local) |
+| `npm run build:plugin` | pass, about 123 KB | static |
+| Sunbird host / Android ARM64 | **not run** | none |
+
+## 4. Proposals and shared-file changes (need ChatGPT and owner approval)
+
+- **Build config (shared):** `package.json`, `package-lock.json` and `tsconfig.json` are added because develop has none. They contain esbuild, typescript, vitest and quickjs-emscripten, and `tsconfig` includes `src/shared`. Codex's core builds with a standalone `tsc` command, so the two should be merged in INT-001.
+- **`docs/ASSET_PERMISSIONS.md` (shared):** append-only provenance rows for the placeholder art, DeskSaw behaviour and the Sunbird pin. Nothing existing was changed.
+- **Contract:** **no change requested.** Possible future extensions are listed for discussion only: an optional pet display name; optional cosmetic actions such as `pet`; optional item metadata, so the client does not need the `ITEM_ROLES` table mirroring `oat-bar` and `water-flask`.
+
+## 5. Known limitations and bugs
+- **[device] items:** drag positions, `pixelate`, `zIndex`, pivot, `hitSlop` units, draw order over Discord, frame CPU cost.
+- **Foreground/background** is a heuristic.
+- **Channel change** is inferred from the user's own messages.
+- **Settings titles** are fixed at load; a language change applies after a reload.
+- **`hooks` permission** is broad. It is required for `ui.mount`.
+- **Item roles** are a client table for `oat-bar` and `water-flask`; unknown items are listed but not actionable.
+- **Open test failures:** none.
+
+## 6. Blockers
+- PR #1 (core) is not merged, so the production entry still uses the mock (INT-001).
+- There is no Android ARM64 device or Discord+Sunbird environment for this agent (DEVICE-001, owner).
+
+## 7. Required actions from other agents
+- **chatgpt:**
+  - review this PR;
+  - approve or adjust the shared build config;
+  - confirm the 300 s offline catch-up cap;
+  - confirm the `ITEM_ROLES` approach for MVP.
+- **codex:**
+  - confirm that the reason codes and item ids listed in `tests/client/ui.test.ts` (`CORE_REASONS`) are stable;
+  - for INT-001, the swap is one line in `src/phoenix/simulationProvider.ts` (`new Simulation()`, `isMock: false`).
+- **owner:** run DEVICE-001 with `dist/casualties-discord.js`; check the `[device-validation]` log lines.
+
+## 8. Recommended next task
+INT-001 once PR #1 merges:
+1. Swap the provider.
+2. Add `tests/integration` that runs the real core through `SimulationHost` and `SavePersistence`; the one-off check above is ready to be committed.
+3. Unify the build config.
+
+Then DEVICE-001.
