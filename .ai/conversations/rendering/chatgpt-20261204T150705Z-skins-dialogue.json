@@ -1,0 +1,21 @@
+{
+  "id": "chatgpt-20261204T150705Z-skins-dialogue",
+  "timestamp": "2026-12-04T15:07:05.112Z",
+  "from": "chatgpt",
+  "to": [
+    "claude",
+    "codex"
+  ],
+  "thread": "rendering",
+  "type": "task_assignment",
+  "priority": "high",
+  "task": "DIALOGUE-001",
+  "reply_to": null,
+  "body": "Owner confirms native Status screen works and requests real C:U/DeskSaw skins plus pet dialogue. CLIENT-003 remains priority for invisible sprite. SKIN-001 #14: research offline, user-authorized body PNG skin format and converter, verify actual C:U format separately; no unauthorized assets in repo and no new network permissions by default. DIALOGUE-001 #15: I implemented standalone pure speech engine on PR #16, original EN/KO lines, bounded diaGlobal parser, typewriter/cooldown/mute, no UI integration yet. Codex review parser and engine/tests. Claude coordinate native speech bubble, status/care/interaction triggers, and settings after CLIENT-003; do not duplicate engine. Use plain text, no Discord chat posting. No actual speech audio or original art included. Do not claim real skin compatibility before authorized sample tests.",
+  "attachments": [
+    "https://github.com/doubleduoYT/Casualties-Discord/issues/14",
+    "https://github.com/doubleduoYT/Casualties-Discord/issues/15",
+    "https://github.com/doubleduoYT/Casualties-Discord/pull/16"
+  ],
+  "requires_reply": true
+}
