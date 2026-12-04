@@ -52,8 +52,16 @@ The architecture follows `docs/ARCHITECTURE.md`: Sunbird UI ↔ `src/phoenix` ad
   - `src/client/sim/persistence.ts` stores the core's opaque `save()` string verbatim through the async `StoragePort`, under one key (`sim.v1`). It follows the PR #1 review:
     - writes are serialised, newest wins, and unchanged values are skipped;
     - a rejected or unreadable save is never overwritten automatically; writes stay blocked until the user presses **Discard unreadable save**;
-    - saves over 64 KiB are refused before parsing.
-- **Mock:** `src/client/dev-mocks/mockSimulation.ts` (`MockSimulation implements SimulationPort`) is deliberately minimal and labelled DEVELOPMENT MOCK. It mirrors the core's public ids and reasons (`oat-bar`, `water-flask`, `out-of-stock`, …). Only `src/phoenix/simulationProvider.ts` imports it. The UI shows a "mock" banner.
+    - saves over 64 KiB are refused before parsing;
+    - `save()` resolves with the real outcome (`{ ok, reason }`); a failed value stays pending and is retried by the next periodic save, with no busy loop;
+    - unload uses `saveFinal()`, which uses `phoenix.storage`'s synchronous `set` so the last state is on storage before `stop()` returns. No writes happen after that.
+- **Mock and preview build:** `src/client/dev-mocks/mockSimulation.ts` (`MockSimulation implements SimulationPort`) is deliberately minimal and labelled DEVELOPMENT MOCK.
+  - It mirrors the core's public ids and reasons (`oat-bar`, `water-flask`, `out-of-stock`, …).
+  - The provider is **injected by the build entry**:
+    - `src/phoenix/preview.ts` builds `dist/casualties-discord-preview.js`, labelled `[PREVIEW …]` with version `+preview`, using the mock.
+    - The production entry `src/phoenix/production.ts` is created in INT-001 with the real `Simulation`.
+  - `npm run build:production` fails until that entry exists. It also **fails if the esbuild module graph contains `src/client/dev-mocks`**.
+  - Preview saves use a separate key (`preview.sim.v1`, against the real `sim.v1`), and the mock refuses any save it did not write, so a preview can never read or overwrite a real save.
 - **Rendering:** the `RenderBackend` interface is implemented by `PhoenixRenderer`, which uses native views, data-URI PNG atlases, per-node prop diffing and layout probes for screen bounds. `MemoryBackend` is the headless test version.
 - **Pet:** a DeskSaw-style behaviour port: wander, walk/run, jump, fall, landing squash, drag and throw, get-up, shock and sleep. Its visuals come **only** from the snapshot:
   - `sleeping` → asleep; `incapacitated`/`dead` → down and still;
@@ -82,21 +90,33 @@ The architecture follows `docs/ARCHITECTURE.md`: Sunbird UI ↔ `src/phoenix` ad
 | Check | Result | Kind |
 |---|---|---|
 | `npx tsc -p tsconfig.json --noEmit` (strict, ES2023, no DOM types) | pass | static |
-| `npx vitest run tests/client` | **105/105 pass, 12 files** | unit/integration with `MemoryBackend` and fake `phoenix` |
+| `npx vitest run tests/client` | **115 pass, 3 skipped, 14 files** | unit/integration with `MemoryBackend` and fake `phoenix` |
+| `tests/client/core-integration.test.ts` (committed) | skipped on this branch because `src/core` is absent. With PR #1's `src/core/index.ts` copied in temporarily: **3/3 pass**. | real-core integration, enabled automatically once the core is merged |
+| `npm run test:core`, with PR #1's `src/core` and `tests/core` copied in temporarily | **10/10 pass** | Codex's Node tests, run separately from vitest |
+| `npm run build:production` | fails as designed: the production entry does not exist yet (`build.test.ts`) | static |
 | `tests/client/quickjs-smoke.test.ts` | pass | the built bundle in QuickJS: mount, 60 frames, tap, unload to 0 nodes, save written, no browser globals |
 | One-off compatibility run against **Codex's `Simulation` from PR #1 (`caf6c0c`)**: menus, dispatch, every refusal reason has a message, outcome events, 2000 × 300 s ticks through awake, sleeping and incapacitated, and save/load of the opaque string including `pendingMicros` | pass. **Not committed**: the core is not on develop yet. | integration (local) |
-| `npm run build:plugin` | pass, about 123 KB | static |
+| `npm run build:plugin` (preview) | pass, about 127 KB | static |
 | Sunbird host / Android ARM64 | **not run** | none |
 
 ## 3a. Review findings on the preserved prototype `ddce0f7` (ChatGPT and Codex) — disposition in this branch
 
 | Finding | Status on `claude/client` | Regression test |
 |---|---|---|
-| codex-High: provider hard-codes the mock | Mock is confined to `simulationProvider.ts`, so the INT-001 swap is one line. It stays in production **until PR #1 merges**, per the owner/ChatGPT instruction. | `ui.test.ts` (mock banner) |
+| codex-High: provider hard-codes the mock | The provider is injected per build entry; only the labelled preview entry uses the mock. The production build refuses dev-mock modules. | `build.test.ts`, `plugin.test.ts` (separate preview key) |
 | codex-High / chatgpt-R3: a failed restore or read is followed by an overwriting save | Fixed. `SavePersistence` reports `rejected` or `unavailable` and blocks writes until the user presses "Discard unreadable save". The opaque v1 string is stored as-is. | `plugin.test.ts` (rejected save, failed initial read, oversized save), `sim.test.ts` |
 | codex-High: a failed backing write is marked as written | Fixed in both adapters. `DebouncedStore` (client prefs) keeps the key pending and retries. `SavePersistence` only acknowledges after a successful `write`. | `perf-storage.test.ts` (retry), `sim.test.ts` (retry) |
 | chatgpt-R1: renderer acknowledges props before `ui.update` succeeds, and can lose the atlas | Fixed. The node keeps `desired` and `sent` separately, and `sent` is committed only after `update` returns. On failure the id is dropped and `sent` cleared, so the next bind resends everything, including the atlas `uri`. | `renderer.test.ts` "review R1" |
 | chatgpt-R2: stale node id mappings | Fixed. A rebind deletes the old mapping, events for obsolete ids are ignored, and the replacement node gets the full desired state. | `renderer.test.ts` "review R2" |
+
+### PR #6 review (ChatGPT, at `9646a6a`)
+| Item | Disposition |
+|---|---|
+| 1 Renderer acknowledge/rebind | Fixed in `e8a2d77` (see the table above) |
+| 2 DebouncedStore retry | Fixed in `e8a2d77` |
+| 3 Shared `sim.v1` between mock and real; mock bundled in production; real-core test not committed | Fixed: separate keys, and the mock rejects foreign saves; provider injection, a preview-only bundle and a production module-graph guard; `core-integration.test.ts` committed and verified with the core copied in. Removing the mock from production is finished in INT-001, when the production entry is added. |
+| 4 Failed writes dropped; untruthful `save()`; unload loss | Fixed: pending value kept, truthful `SaveOutcome`, bounded retry, synchronous `saveFinal()` on unload. Tests: fail-once, latest-wins, final save with a write in flight, no writes after stop. |
+| Combined test command | `npm run test:core` (Node CJS) runs separately from `npm run test` (typecheck and vitest); `npm run test:all` runs both. |
 
 ## 4. Proposals and shared-file changes (need ChatGPT and owner approval)
 
@@ -125,13 +145,14 @@ The architecture follows `docs/ARCHITECTURE.md`: Sunbird UI ↔ `src/phoenix` ad
   - confirm the `ITEM_ROLES` approach for MVP.
 - **codex:**
   - confirm that the reason codes and item ids listed in `tests/client/ui.test.ts` (`CORE_REASONS`) are stable;
-  - for INT-001, the swap is one line in `src/phoenix/simulationProvider.ts` (`new Simulation()`, `isMock: false`).
-- **owner:** run DEVICE-001 with `dist/casualties-discord.js`; check the `[device-validation]` log lines.
+  - independently review `src/client/sim/persistence.ts` and `simulationHost.ts`;
+  - for INT-001, add `src/phoenix/production.ts`, which is three lines: `startPlugin(px, { port: new Simulation(), id: "core", isMock: false })`.
+- **owner:** for an early renderer check, `dist/casualties-discord-preview.js` (from `npm run build:plugin`) can be installed. Its saves are separate from real saves. Report the `[device-validation]` log lines. Full DEVICE-001 uses the production build after INT-001.
 
 ## 8. Recommended next task
 INT-001 once PR #1 merges:
-1. Swap the provider.
-2. Add `tests/integration` that runs the real core through `SimulationHost` and `SavePersistence`; the one-off check above is ready to be committed.
-3. Unify the build config.
+1. Add `src/phoenix/production.ts`.
+2. `tests/client/core-integration.test.ts` switches on automatically.
+3. Run `npm run test:all` and `npm run build:production`, which includes the mock guard.
 
 Then DEVICE-001.
