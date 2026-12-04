@@ -1,0 +1,26 @@
+name: Verify plugin
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop, integration/int-001]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:all
+      - run: npm run build:plugin
+      - run: npm run build:production
