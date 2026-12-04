@@ -87,6 +87,7 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     await h2.debug.ready;
     fake.settingsButton("discardSave");
     await tick();
+    expect(fake.toasts.at(-1)).toBe("Starting fresh. Progress will be saved again.");
     const saved = fake.store.get(PREVIEW_SAVE_KEY) as string;
     expect(new MockSimulation().load(saved).ok).toBe(true);
     h2.stop();
@@ -108,6 +109,25 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     h.stop();
     await tick();
     expect(fake.store.get(PREVIEW_SAVE_KEY)).toBe(mockSave({ condition: "sleeping" }));
+  });
+
+  it("discarding an unreadable save only confirms after storage succeeded (codex review)", async () => {
+    const fake = createFakePhoenix();
+    fake.px.storage.set(PREVIEW_SAVE_KEY, "garbage");
+    const h = startPlugin(fake.px, createPreviewProvider());
+    await h.debug.ready;
+    const realSet = fake.px.storage.set;
+    fake.px.storage.set = () => {
+      throw new Error("disk full");
+    };
+    fake.settingsButton("discardSave");
+    await tick();
+    expect(fake.toasts.at(-1)).toMatch(/Couldn't save/);
+    expect(fake.store.get(PREVIEW_SAVE_KEY)).toBe("garbage");
+    fake.px.storage.set = realSet;
+    h.stop();
+    await tick();
+    expect(fake.store.get(PREVIEW_SAVE_KEY)).not.toBe("garbage"); // final save retried and succeeded
   });
 
   it("rejects oversized saves without parsing them", async () => {

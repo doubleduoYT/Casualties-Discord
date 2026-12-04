@@ -1,8 +1,6 @@
 /**
- * Client <-> real core integration (PR #1 `Simulation`). Skipped until the
- * core is merged into this branch (src/core/index.ts exists); then it runs
- * automatically as part of the client suite. The same checks passed locally
- * against Codex's core at caf6c0c (see docs/handoffs/claude.md).
+ * Client <-> real core integration (`Simulation` from src/core, merged in
+ * f3aa70c). Skips only if src/core is absent.
  */
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -68,11 +66,5 @@ describe.skipIf(!hasCore)("client against the real core", () => {
     }
     const i18n = new I18n("ko");
     for (const r of reasons) expect(i18n.has(`reason.${r}`), r).toBe(true);
-  });
-});
-
-describe.runIf(!hasCore)("real-core integration (pending)", () => {
-  it("is skipped until src/core is merged (INT-001)", () => {
-    expect(hasCore).toBe(false);
   });
 });

@@ -86,5 +86,6 @@
   "save.rejected": "Saved progress couldn't be loaded, so it was left untouched and saving is paused. Use \"Discard unreadable save\" in settings to start fresh.",
   "save.discarded": "Starting fresh. Progress will be saved again.",
   "settings.discardSave": "Discard unreadable save",
-  "settings.discardSave.desc": "Only needed if loading failed. Replaces the old save with a new pet."
+  "settings.discardSave.desc": "Only needed if loading failed. Replaces the old save with a new pet.",
+  "save.discardFailed": "Couldn't save the new game yet. It will be retried automatically."
 }

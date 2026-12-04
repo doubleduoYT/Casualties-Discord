@@ -86,5 +86,6 @@
   "save.rejected": "저장된 진행 상황을 불러오지 못해서 원본은 그대로 두고 저장을 멈췄어요. 새로 시작하려면 설정에서 \"읽을 수 없는 저장 데이터 삭제\"를 눌러 주세요.",
   "save.discarded": "새로 시작해요. 다시 진행 상황을 저장할게요.",
   "settings.discardSave": "읽을 수 없는 저장 데이터 삭제",
-  "settings.discardSave.desc": "불러오기에 실패했을 때만 필요해요. 이전 저장 데이터를 새 펫으로 바꿔요."
+  "settings.discardSave.desc": "불러오기에 실패했을 때만 필요해요. 이전 저장 데이터를 새 펫으로 바꿔요.",
+  "save.discardFailed": "아직 새 게임을 저장하지 못했어요. 자동으로 다시 시도할게요."
 }
