@@ -91,7 +91,8 @@ export class MockMountedSubtreeHost {
 
   enqueue(owner, handle, batch) {
     const record = this.#owned(owner, handle);
-    if (!record || record.quarantined) return { status: "closed" };
+    if (!record) return { status: "closed" };
+    if (record.quarantined) return { status: "quarantined" };
     if (!batch || batch.generation !== handle.generation || record.root !== this.#root) return { status: "stale" };
     const { sequence, transforms } = batch;
     if (!Number.isSafeInteger(sequence) || sequence <= record.sequence) return { status: "invalid" };
