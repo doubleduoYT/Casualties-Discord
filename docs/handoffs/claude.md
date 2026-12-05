@@ -341,3 +341,27 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - a plugin end-to-end case with toasts.
 
 **Not a device test.** This must not go into the DEVICE-001 or CLIENT-003 candidates until it is coordinated.
+
+## 13. LIMB-001 presentation adapter (branch `claude/limb-adapter`, stacked on #25 `fb4a5a9`)
+- Scope: isolated, pure, **not wired into any renderer**; the production static renderer is unchanged. Original placeholders only (no art in this change).
+- `src/client/render/limbPresentation.ts`:
+  - `presentPose(rig, pose, {facing, pxPerUnit, originX, originY}, out?)` turns the #25 pose buffer (Y-up, radians, body-height units, `[x, y, angle]` in `rig.parts` order) into screen draw items: box centre, size, clockwise degrees, mirror flag, sprite pivot, layer and the far-side flag. It reuses the `out` objects, so nothing is allocated per frame.
+  - `layerOrder(facing)` paints in this order: far arm, far leg, tail, lower torso, upper torso, head, near leg, near arm. Facing right puts the right limbs near.
+  - `screenPointOf` and `lowestPoint` are helpers.
+  - It takes a structural `RigView`, so the client does not import the experimental core.
+- Tests: `tests/client/limb-presentation.test.ts` has 9 cases against the real #25 rig:
+  - all 15 joints stay connected on screen (≤0.5 pt) for stand/rest/sleep × both facings;
+  - sprite pivots sit on the joints;
+  - Y flip and scale;
+  - mirroring;
+  - layer order and far flags;
+  - object reuse;
+  - the rig without a tail, and invalid input;
+  - the lowest painted point.
+- Mutation checks: flipping the rotation sign fails 1 test; flipping the pivot Y sign fails 1 test.
+- Results: `npm run test:all` gives vitest 183/183 and core 22/22.
+- Findings for #25 are posted on the PR:
+  - frontal limb layout versus the side-view facing/layer model;
+  - a TS 5.9 `Float32Array` default-parameter typing error when the module is typechecked;
+  - stand pose height ≈0.84 body units;
+  - conventions to confirm.
