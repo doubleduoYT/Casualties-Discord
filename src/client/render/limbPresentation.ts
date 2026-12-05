@@ -13,12 +13,27 @@
  *    (box height), local X along `width` (box width);
  *  - `parentAnchor`/`childAnchor` are the joint relative to the parent/child
  *    box centre, in that part's local axes;
- *  - canonical poses are grounded: the model origin is the floor point and a
- *    standing pet is exactly 1 unit tall, so `pxPerUnit` is its height in points.
- * Screen: Y down, rotation in degrees clockwise about the box centre (the
- * Android View default pivot; device-unverified for mounted Sunbird views).
+ *  - canonical poses (`model.pose(name)`) are grounded: the model origin is
+ *    the floor point and a standing pet is exactly 1 unit tall, so
+ *    `pxPerUnit` is its height in points and `originY` is the floor line.
+ *    Raw `forward()` with the default root is pelvis-centred instead; pass a
+ *    grounded root (or use `lowestPoint`) before placing it on a floor.
  *
- * No host APIs, no allocation per call when a previous result is passed in.
+ * Transform semantics (one transform per item, never two):
+ *  - `cx, cy` is where the box CENTRE ends up, already including the joint
+ *    offset; `rotationDeg` (clockwise, Y-down) rotates the box about that
+ *    centre. A backend places a `w × h` box centred on (cx, cy) and rotates
+ *    it about its own centre: the Android View default pivot, to be confirmed
+ *    on device by the transform diagnostic (#27).
+ *  - `pivotX/pivotY` locate the joint inside the unrotated box. They are art
+ *    alignment metadata only (where a sprite's joint must be drawn). A backend
+ *    must NOT rotate again about the pivot: that would apply the joint
+ *    rotation twice.
+ *
+ * Allocation: `presentPose(rig, pose, opts, previous)` writes into the
+ * previous DrawItems and allocates nothing; layer tables are built once at
+ * module load. `lowestPoint` allocates nothing. `screenPointOf` returns a new
+ * tuple and is meant for tests and one-off queries. No host APIs.
  */
 
 /**
@@ -120,6 +135,10 @@ export function presentPose(rig: RigView, pose: Float32Array, o: PresentOptions,
   const n = rig.parts.length;
   if (pose.length !== n * POSE_STRIDE) throw new RangeError("Pose buffer does not match the rig");
   if (!Number.isFinite(o.pxPerUnit) || o.pxPerUnit <= 0) throw new RangeError("Invalid scale");
+  if (!Number.isFinite(o.originX) || !Number.isFinite(o.originY)) throw new RangeError("Invalid origin");
+  if (o.facing !== "right" && o.facing !== "left") throw new RangeError("Invalid facing");
+  // Validate the whole buffer before writing, so a bad pose never half-updates `out`.
+  for (let k = 0; k < pose.length; k++) if (!Number.isFinite(pose[k])) throw new RangeError("Non-finite pose value");
   const s = o.pxPerUnit;
   const m = o.facing === "left" ? -1 : 1;
   if (out.length !== n) out.length = n;

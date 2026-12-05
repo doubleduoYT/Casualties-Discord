@@ -381,3 +381,9 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - `lowestPoint()` is allocation-free;
   - `screenPointOf()` allocates its tuple, so it is for tests and one-off queries only.
 - Results: `npm run test:all` → vitest 186/186, core 24/24; builds OK. Pure tests only; nothing is wired into a renderer.
+
+### 13b. #26 after #25 merged (develop `be27fea`)
+- Synced with develop. Codex's two pelvis-origin expectations had already been aligned in `9e1c925`; the floor is now `originY`, and the pelvis sits at `originY − y·scale`.
+- Validation (ChatGPT review): non-finite origin, scale or pose values and an unknown facing throw `RangeError`. The whole buffer is checked **before** anything is written, so a bad pose never half-updates the reused draw items.
+- Pivot semantics are documented. `cx, cy` and `rotationDeg` form the single transform (rotation about the box centre). `pivotX/Y` is art-alignment metadata only, and a backend must not rotate about it again. Raw `forward()` is pelvis-centred; canonical poses are grounded.
+- `npm run test:all` → vitest 186/186, core 24/24.

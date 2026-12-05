@@ -161,6 +161,14 @@ describe("limb presentation adapter (pure)", () => {
     expect(items.some((it) => it.id === "tail")).toBe(false);
     expect(() => presentPose(model.rig, new Float32Array(3), { facing: "right", pxPerUnit: S, ...O })).toThrow(RangeError);
     expect(() => presentPose(model.rig, model.pose("stand"), { facing: "right", pxPerUnit: 0, ...O })).toThrow(RangeError);
+    expect(() => presentPose(model.rig, model.pose("stand"), { facing: "right", pxPerUnit: S, originX: NaN, originY: 0 })).toThrow(RangeError);
+    expect(() => presentPose(model.rig, model.pose("stand"), { facing: "up" as Facing, pxPerUnit: S, ...O })).toThrow(RangeError);
+    const good = presentPose(model.rig, model.pose("stand"), { facing: "right", pxPerUnit: S, ...O });
+    const before = good.map((it) => ({ ...it }));
+    const bad = model.pose("stand");
+    bad[7] = Number.POSITIVE_INFINITY;
+    expect(() => presentPose(model.rig, bad, { facing: "right", pxPerUnit: S, ...O }, good)).toThrow(RangeError);
+    expect(good.map((it) => ({ ...it }))).toEqual(before); // nothing half-written
   });
 
   it("grounds every canonical pose on the floor line and normalises standing height to 1 unit", () => {
