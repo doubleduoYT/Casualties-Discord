@@ -23,13 +23,16 @@ export class MockMountedSubtreeHost {
 
   mount(owner, keys) {
     if (!this.#owners.has(owner) || !this.#root) return null;
-    if (!Array.isArray(keys) || keys.length === 0 || keys.length > 128
-      || new Set(keys).size !== keys.length
-      || !keys.every(key => typeof key === "string" && keyPattern.test(key))) return null;
+    if (!Array.isArray(keys) || keys.length === 0 || keys.length > 128) return null;
+    const unique = new Set(keys);
+    if (unique.size !== keys.length) return null;
+    for (const key of unique) {
+      if (typeof key !== "string" || !keyPattern.test(key)) return null;
+    }
     const handle = Object.freeze({ generation: ++this.#generation });
     this.#mounts.set(handle, {
       owner, root: this.#root, sequence: 0, pending: null,
-      transforms: new Map(keys.map(key => [key, {}])),
+      transforms: new Map(Array.from(unique, key => [key, {}])),
     });
     return handle;
   }

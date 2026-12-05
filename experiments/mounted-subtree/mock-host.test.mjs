@@ -77,6 +77,12 @@ test("one in-flight batch, increasing sequences, retry of busy and no replay", a
 test("invalid batches are atomic and do not consume sequences", async () => {
   const { host, owner, handle } = setup();
   assert.equal(host.mount(owner, ["hand", "hand"]), null);
+  assert.equal(host.mount(owner, Array(1)), null);
+  assert.equal(host.mount(owner, ["a", undefined]), null);
+  const wide = host.mount(owner, Array.from({ length: 33 }, (_, i) => `part${i}`));
+  const tooMany = Array.from({ length: 33 }, (_, i) => ({ key: `part${i}`, translateX: i }));
+  assert.equal(host.enqueue(owner, wide, batch(wide, 1, tooMany)).status, "invalid");
+  assert.ok(Array.from(host.snapshot(owner, wide).values()).every(props => Object.keys(props).length === 0));
   for (const invalid of [
     { key: "missing", translateX: 10 }, { key: "foot", translateX: Infinity },
     { key: "foot", rotation: 361 }, { key: "foot", color: 10 }, { key: "foot" },
