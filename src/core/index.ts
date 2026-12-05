@@ -5,6 +5,7 @@ import type {
 
 const MICROSECONDS_PER_SECOND = 1_000_000;
 const MAX_ELAPSED_SECONDS = 300;
+const RESUPPLY_QUANTITY = 2;
 const STAT_KEYS = ["health", "satiety", "hydration", "energy", "happiness"] as const;
 const ITEMS = [
   { id: "oat-bar", action: "feed", stat: "satiety", restore: 30, initialQuantity: 5 },
@@ -140,6 +141,12 @@ export class Simulation implements SimulationPort {
     if (state.revision === Number.MAX_SAFE_INTEGER) return this.fail("revision-limit");
 
     switch (action.type) {
+      case "resupply": {
+        const missing = ITEMS.filter(item => !state.inventory.some(stack => stack.itemId === item.id));
+        if (missing.length === 0) return this.fail("supplies-available");
+        state.inventory.push(...missing.map(item => ({ itemId: item.id, quantity: RESUPPLY_QUANTITY })));
+        break;
+      }
       case "rest":
         if (state.condition !== "awake") return this.fail("cannot-rest");
         state.condition = "sleeping";

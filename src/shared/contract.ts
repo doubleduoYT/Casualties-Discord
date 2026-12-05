@@ -28,6 +28,7 @@ export interface PetSnapshot {
 export type PetAction =
   | { readonly type: "feed"; readonly itemId: string }
   | { readonly type: "drink"; readonly itemId: string }
+  | { readonly type: "resupply" }
   | { readonly type: "rest" }
   | { readonly type: "wake" };
 
