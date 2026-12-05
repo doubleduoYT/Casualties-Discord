@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { createPreviewProvider } from "../../src/client/dev-mocks/previewProvider";
 import { startPlugin } from "../../src/phoenix/plugin";
-import { countNodes, formatTransformDiag, startTransformDiagnostic, TDIAG, transformDiagTree } from "../../src/phoenix/transformDiagnostic";
+import { chainChildOffset, countNodes, formatTransformDiag, startTransformDiagnostic, TDIAG, transformDiagTree } from "../../src/phoenix/transformDiagnostic";
 import type { MountNode } from "../../src/phoenix/sunbird-api";
 import { createFakePhoenix } from "./fakes/fakePhoenix";
 
@@ -47,6 +47,69 @@ describe("transform diagnostic tree (pure)", () => {
   });
 });
 
+/**
+ * Geometry model of the CENTRE-PIVOT hypothesis (Android View defaults; NOT
+ * verified on device): child = parent · T(tx, ty) · T(w/2, h/2) · R(θ cw) · S(sx, 1) · T(−w/2, −h/2).
+ */
+type M = [number, number, number, number, number, number]; // a b c d e f: x' = a x + c y + e
+const mul = (p: M, q: M): M => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
+const apply = (m: M, x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+function local(n: MountNode): M {
+  const p = n.props as Record<string, number>;
+  const w = p.width, h = p.height;
+  const t = ((p.rotation ?? 0) * Math.PI) / 180;
+  const sx = p.scaleX ?? 1;
+  let m: M = [1, 0, 0, 1, p.translateX + w / 2, p.translateY + h / 2];
+  m = mul(m, [Math.cos(t), Math.sin(t), -Math.sin(t), Math.cos(t), 0, 0]);
+  m = mul(m, [sx, 0, 0, 1, 0, 0]);
+  return mul(m, [1, 0, 0, 1, -w / 2, -h / 2]);
+}
+function walk(n: MountNode, parent: M, f: (n: MountNode, m: M) => void) {
+  const m = mul(parent, local(n));
+  f(n, m);
+  for (const c of n.children ?? []) walk(c, m, f);
+}
+
+describe("transform diagnostic geometry under the centre-pivot hypothesis (pure model)", () => {
+  const tree = transformDiagTree("cdx.t.");
+  const I: M = [1, 0, 0, 1, 0, 0];
+
+  it("fits a 280-point strip and keeps every row inside the panel", () => {
+    expect(TDIAG.x + TDIAG.w).toBeLessThanOrEqual(280);
+    const pw = tree.props!.width as number, ph = tree.props!.height as number;
+    for (const kid of tree.children!) {
+      walk(kid, I, (n, m) => {
+        const p = n.props as Record<string, number>;
+        for (const [x, y] of [[0, 0], [p.width, 0], [0, p.height], [p.width, p.height]]) {
+          const [X, Y] = apply(m, x, y);
+          expect(X).toBeGreaterThanOrEqual(-0.01);
+          expect(X).toBeLessThanOrEqual(pw + 0.01);
+          expect(Y).toBeGreaterThanOrEqual(-0.01);
+          expect(Y).toBeLessThanOrEqual(ph + 0.01);
+        }
+      });
+    }
+  });
+
+  it("compensates chain offsets so every joint meets (≤0.5 pt) if the pivot is the centre", () => {
+    const chainRoot = tree.children!.at(-1)!;
+    const segs: M[] = [];
+    walk(chainRoot, I, (_n, m) => segs.push(m));
+    expect(segs).toHaveLength(TDIAG.chainSegments);
+    const w = TDIAG.chainW, h = TDIAG.chainH;
+    for (let k = 1; k < segs.length; k++) {
+      const [px, py] = apply(segs[k - 1], w / 2, h);
+      const [cx, cy] = apply(segs[k], w / 2, 0);
+      expect(Math.hypot(px - cx, py - cy)).toBeLessThanOrEqual(0.5);
+    }
+    // Without compensation (top at parent bottom) the same model shows a visible gap:
+    // a gapped chain on device is therefore ambiguous on its own; the R row decides the pivot.
+    const t = (TDIAG.chainStep * Math.PI) / 180;
+    expect((h / 2) * Math.sin(t)).toBeGreaterThan(2);
+    expect(chainChildOffset()).toEqual([-2, 15.5]);
+  });
+});
+
 describe("transform diagnostic (fake host, sunbird mode)", () => {
   it("mounts once under the numeric root, never updates, and removes everything after the run", async () => {
     const fake = createFakePhoenix({ mirror: "sunbird" });
@@ -61,10 +124,10 @@ describe("transform diagnostic (fake host, sunbird mode)", () => {
     expect(panel.parent).toBe(1);
     await drive(fake, () => report !== null);
     expect(report).toMatchObject({ root: 1, mounted: true, nodes: 30, removed: true, errors: [] });
-    expect(report!.mountMs).toBeGreaterThanOrEqual(0);
+    expect(report!.enqueueMs).toBeGreaterThanOrEqual(0);
     expect(fake.updates).toHaveLength(0);
     expect(fake.nodes.size).toBe(0);
-    expect(formatTransformDiag(report!)).toMatch(/^root=1 mount=ok nodes=30 mountMs=\d+ removed=yes errors=0$/);
+    expect(formatTransformDiag(report!)).toMatch(/^root=1 mount=ok nodes=30 enqueueMs=\d+ removed=yes errors=0$/);
   });
 
   it("does not mount without a root", async () => {

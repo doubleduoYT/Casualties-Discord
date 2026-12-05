@@ -13,25 +13,43 @@
  *   L  layer order              - three overlapping squares (red, green, blue)
  *      with zIndex 3, 1, 2; and the same three without zIndex (tree order).
  *   C  nested chain             - 7 nested segments, each `rotation: 15`
- *      relative to its parent, as a limb chain would be.
+ *      relative to its parent, as a limb chain would be. NESTED-TRANSFORM
+ *      OBSERVATION: each child's translation is pre-compensated for a CENTRE
+ *      pivot (see `chainChildOffset`), so the chain is expected to look
+ *      connected only if rotation is about the view centre AND child
+ *      transforms compose with the parent's. A gapped chain alone is not a
+ *      host failure: the R row decides the pivot independently; the C row
+ *      then only says whether nesting composes as expected.
+ *
+ * Layout fits a 280-point-wide strip from the left edge (panel 8..264), so
+ * it stays on screen on 320-point-wide phones without a viewport API.
+ * Every row is inside the panel under the centre-pivot assumption (tests).
  *
  * The tree is mounted ONCE (no per-frame remount, no ui.update), held for
  * `durationMs`, then removed. `cancel()` removes it synchronously (unload
  * safe). No viewport API, no images, no C:U or DeskSaw assets. It reports
- * counts and timings only; the visual answers come from the owner.
+ * counts only, plus `enqueueMs`: the time spent inside the synchronous
+ * `ui.mount` call. That is JS-side enqueue time, NOT native layout or render
+ * time, and must not be read as rendering performance. The visual answers
+ * come from the owner.
  */
 import { PROP } from "./renderer";
 import type { MountNode, PhoenixApi, Remover } from "./sunbird-api";
 
 export const TDIAG = {
-  /** Panel position: top-left, where the #17 diagnostic was seen on device. */
-  x: 16,
+  /** Panel position: top-left, where the #17 diagnostic was seen on device; x + w ≤ 280. */
+  x: 8,
   y: 120,
-  w: 320,
-  h: 240,
+  w: 256,
+  h: 232,
   rotations: [30, 90] as const,
   chainSegments: 7,
   chainStep: 15,
+  /** Chain segment box (points) and the root segment's position in the panel. */
+  chainW: 6,
+  chainH: 16,
+  chainX: 236,
+  chainY: 150,
   colors: {
     panel: 0xf0202225,
     reference: 0xff9e9e9e,
@@ -50,8 +68,11 @@ export interface TransformDiagReport {
   mounted: boolean;
   /** Nodes in the mounted tree. */
   nodes: number;
-  /** Time the synchronous ui.mount call took (the host applies it later). */
-  mountMs: number;
+  /**
+   * Time spent inside the synchronous ui.mount call: JS-side enqueue only.
+   * The host lays out and draws later; this is NOT render time.
+   */
+  enqueueMs: number;
   removed: boolean;
   errors: string[];
 }
@@ -74,7 +95,7 @@ export function formatTransformDiag(r: TransformDiagReport): string {
     `root=${r.root === null ? "null" : r.root}`,
     `mount=${r.mounted ? "ok" : "fail"}`,
     `nodes=${r.nodes}`,
-    `mountMs=${r.mountMs}`,
+    `enqueueMs=${r.enqueueMs}`,
     `removed=${r.removed ? "yes" : "no"}`,
     `errors=${r.errors.length}`,
   ].join(" ");
@@ -96,6 +117,22 @@ const box = (x: number, y: number, w: number, h: number, color: number, extra: P
   children,
 });
 
+const half = (v: number) => Math.round(v * 2) / 2;
+
+/**
+ * Translation of a chain child inside its parent segment so that, IF the host
+ * rotates each view by `stepDeg` clockwise about its own centre, the child's
+ * top-centre lands on the parent's bottom-centre (the joint). Derivation:
+ * child centre = (tx + w/2, ty + h/2); its top-centre, rotated, is that centre
+ * plus (h/2·sinθ, −h/2·cosθ); setting that equal to (w/2, h) gives
+ * tx = −h/2·sinθ, ty = h/2 + h/2·cosθ. Rounded to 0.5 pt like the renderer
+ * (joint error < 0.4 pt). Pure; exported for tests.
+ */
+export function chainChildOffset(stepDeg: number = TDIAG.chainStep, h: number = TDIAG.chainH): [number, number] {
+  const t = (stepDeg * Math.PI) / 180;
+  return [half((-h / 2) * Math.sin(t)), half(h / 2 + (h / 2) * Math.cos(t))];
+}
+
 /** The whole test tree. Pure; exported for tests. */
 export function transformDiagTree(idPrefix: string): MountNode {
   const c = TDIAG.colors;
@@ -103,8 +140,8 @@ export function transformDiagTree(idPrefix: string): MountNode {
 
   // R: rotation unit and pivot. Reference bar, rotated bar with a corner marker, centre dot.
   TDIAG.rotations.forEach((deg, i) => {
-    const x = 20 + i * 150;
-    const y = 30;
+    const x = 16 + i * 134;
+    const y = 48; // room above for the 90° bar if it turns about its centre
     kids.push(box(x, y, 80, 16, c.reference));
     kids.push(box(x, y, 80, 16, c.red, { [PROP.rotation]: deg, [PROP.accessibilityId]: `${idPrefix}tdiag.rot${deg}` }, [box(0, 0, 6, 6, c.yellow)]));
     kids.push(box(x + 38, y + 6, 4, 4, c.white));
@@ -113,19 +150,21 @@ export function transformDiagTree(idPrefix: string): MountNode {
   // M: mirror. Asymmetric flag, plain and with scaleX -1.
   [1, -1].forEach((sx, i) => {
     const extra: Props = sx === -1 ? { [PROP.scaleX]: -1 } : {};
-    kids.push(box(20 + i * 150, 90, 48, 32, c.flag, extra, [box(0, 0, 16, 32, c.blue), box(40, 0, 8, 8, c.orange)]));
+    kids.push(box(16 + i * 134, 108, 48, 32, c.flag, extra, [box(0, 0, 16, 32, c.blue), box(40, 0, 8, 8, c.orange)]));
   });
 
   // L: layer order. zIndex 3/1/2 (expect red over blue over green), then tree order (expect blue on top).
   [true, false].forEach((withZ, i) => {
     const sq = (k: number, color: number, z: number) => box(k * 12, k * 12, 40, 40, color, withZ ? { [PROP.zIndex]: z } : {});
-    kids.push(box(20 + i * 110, 150, 64, 64, 0, {}, [sq(0, c.red, 3), sq(1, c.green, 1), sq(2, c.blue, 2)]));
+    kids.push(box(16 + i * 80, 156, 64, 64, 0, {}, [sq(0, c.red, 3), sq(1, c.green, 1), sq(2, c.blue, 2)]));
   });
 
-  // C: nested chain, each segment rotated relative to its parent, attached at the parent's bottom.
+  // C: nested chain (observation only; see the header). Children offset for a centre pivot.
+  const [dx, dy] = chainChildOffset();
   let chain: MountNode | null = null;
   for (let k = TDIAG.chainSegments - 1; k >= 0; k--) {
-    chain = box(k === 0 ? 260 : 0, k === 0 ? 140 : 24, 8, 24, k % 2 ? c.yellow : c.white, { [PROP.rotation]: TDIAG.chainStep }, chain ? [chain] : []);
+    const root = k === 0;
+    chain = box(root ? TDIAG.chainX : dx, root ? TDIAG.chainY : dy, TDIAG.chainW, TDIAG.chainH, k % 2 ? c.yellow : c.white, { [PROP.rotation]: TDIAG.chainStep }, chain ? [chain] : []);
   }
   kids.push(chain!);
 
@@ -143,7 +182,7 @@ export function countNodes(n: MountNode): number {
 
 export function startTransformDiagnostic(px: PhoenixApi, o: TransformDiagOptions): TransformDiagRun {
   const now = o.now ?? (() => Date.now());
-  const report: TransformDiagReport = { root: "missing", mounted: false, nodes: 0, mountMs: 0, removed: false, errors: [] };
+  const report: TransformDiagReport = { root: "missing", mounted: false, nodes: 0, enqueueMs: 0, removed: false, errors: [] };
   let remover: Remover | null = null;
   let cancelled = false;
   const cleanup = () => {
@@ -171,7 +210,7 @@ export function startTransformDiagnostic(px: PhoenixApi, o: TransformDiagOptions
       const parent = typeof report.root === "number" ? report.root : "root";
       const t0 = now();
       remover = ui.mount(parent, tree);
-      report.mountMs = Math.max(0, now() - t0);
+      report.enqueueMs = Math.max(0, now() - t0);
       report.mounted = true;
       let waited = 0;
       const total = o.durationMs ?? 20_000;
