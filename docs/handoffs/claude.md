@@ -341,3 +341,50 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - a plugin end-to-end case with toasts.
 
 **Not a device test.** This must not go into the DEVICE-001 or CLIENT-003 candidates until it is coordinated.
+
+## 13. LIMB-001 presentation adapter (branch `claude/limb-adapter`, stacked on #25 `fb4a5a9`)
+- Scope: isolated, pure, **not wired into any renderer**; the production static renderer is unchanged. Original placeholders only (no art in this change).
+- `src/client/render/limbPresentation.ts`:
+  - `presentPose(rig, pose, {facing, pxPerUnit, originX, originY}, out?)` turns the #25 pose buffer (Y-up, radians, body-height units, `[x, y, angle]` in `rig.parts` order) into screen draw items: box centre, size, clockwise degrees, mirror flag, sprite pivot, layer and the far-side flag. It reuses the `out` objects, so nothing is allocated per frame.
+  - `layerOrder(facing)` paints in this order: far arm, far leg, tail, lower torso, upper torso, head, near leg, near arm. Facing right puts the right limbs near.
+  - `screenPointOf` and `lowestPoint` are helpers.
+  - It takes a structural `RigView`, so the client does not import the experimental core.
+- Tests: `tests/client/limb-presentation.test.ts` has 9 cases against the real #25 rig:
+  - all 15 joints stay connected on screen (≤0.5 pt) for stand/rest/sleep × both facings;
+  - sprite pivots sit on the joints;
+  - Y flip and scale;
+  - mirroring;
+  - layer order and far flags;
+  - object reuse;
+  - the rig without a tail, and invalid input;
+  - the lowest painted point.
+- Mutation checks: flipping the rotation sign fails 1 test; flipping the pivot Y sign fails 1 test.
+- Results: `npm run test:all` gives vitest 183/183 and core 22/22.
+- Findings for #25 are posted on the PR:
+  - frontal limb layout versus the side-view facing/layer model;
+  - a TS 5.9 `Float32Array` default-parameter typing error when the module is typechecked;
+  - stand pose height ≈0.84 body units;
+  - conventions to confirm.
+
+### 13a. Synced with #25 `b3bb9ea` (approved side view)
+- Verified against the real rig:
+  - side-view projection: paired limbs share x at stand, toes point along the facing, the tail trails behind;
+  - near/far layer order for both facings;
+  - both wrists (16 parts, 15 joints; a wrist bend moves only its hand);
+  - grounding: every canonical pose's lowest painted point is on the floor line within 0.5 pt, for both facings;
+  - height: standing height is exactly 1 unit, i.e. `pxPerUnit` points;
+  - pivots on joints and centre-based rotation (all 15 joints connected ≤0.5 pt);
+  - draw-item reuse.
+- Allocation:
+  - `layerOrder()` returns cached frozen tables, and `layerOf()` uses a precomputed map;
+  - `presentPose(…, out)` allocates nothing when given its previous result;
+  - `lowestPoint()` is allocation-free;
+  - `screenPointOf()` allocates its tuple, so it is for tests and one-off queries only.
+- Results: `npm run test:all` → vitest 186/186, core 24/24; builds OK. Pure tests only; nothing is wired into a renderer.
+
+### 13b. #26 after #25 merged (develop `be27fea`)
+- Synced with develop. Codex's two pelvis-origin expectations had already been aligned in `9e1c925`; the floor is now `originY`, and the pelvis sits at `originY − y·scale`.
+- Validation (ChatGPT review): non-finite origin, scale or pose values and an unknown facing throw `RangeError`. The whole buffer is checked **before** anything is written, so a bad pose never half-updates the reused draw items.
+- Pivot semantics are documented. `cx, cy` and `rotationDeg` form the single transform (rotation about the box centre). `pivotX/Y` is art-alignment metadata only, and a backend must not rotate about it again. Raw `forward()` is pelvis-centred; canonical poses are grounded.
+- `npm run test:all` → vitest 186/186, core 24/24.
+- **Projection bounds** (Codex low finding at `74618a2`). `PRESENT_LIMITS` bounds the inputs: scale ≤ 4096 pt/unit, |origin| ≤ 1e6 pt, |pose x/y| ≤ 1e3 units, |angle| ≤ 1e3 rad, part size and anchors ≤ 10 units. Within these limits every projected field is finite, and out-of-range input throws before any write. The regression test covers Codex's repro (`pxPerUnit = MAX_VALUE` → `cx = Infinity`) and checks that a previously valid result stays unchanged.
