@@ -105,5 +105,9 @@
   "settings.placement": "펫 위치",
   "settings.placement.desc": "정지된 펫이 놓일 위치예요. 아래에서 안 보이면 위로 바꿔 보세요.",
   "settings.placement.bottom": "아래",
-  "settings.placement.top": "위"
+  "settings.placement.top": "위",
+  "settings.transformDiag": "변환 진단 (20초)",
+  "settings.transformDiag.desc": "20초 동안 왼쪽 위에 테스트 패널을 띄워요: 회전한 막대, 뒤집힌 깃발, 겹친 사각형, 휘어진 사슬. 보인 모습을 알려 주세요.",
+  "diag.transform.running": "변환 테스트 (20초), 왼쪽 위. 회색 위 빨간 막대가 흰 점을 중심으로 돌았는지(30°, 90°?), 깃발 두 개(두 번째가 뒤집혔는지?), 사각형(각 묶음에서 어떤 색이 맨 위?), 오른쪽 작은 사슬(이어졌는지, 틈이 있는지?). 시간 값은 렌더 속도가 아니에요.",
+  "diag.transform.result": "변환 테스트 끝: {summary}"
 }

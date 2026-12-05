@@ -18,6 +18,7 @@ import { PALETTE_IDS } from "../client/sprites/palettes";
 import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
+import { formatTransformDiag, startTransformDiagnostic, type TransformDiagReport, type TransformDiagRun } from "./transformDiagnostic";
 import { PhoenixRenderer } from "./renderer";
 import { StaticPetView } from "./staticPet";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
@@ -45,6 +46,8 @@ export interface PluginHandle {
     attachedEvents: string[];
     /** Last renderer diagnostic report (CLIENT-003), if one ran. */
     lastDiag: DiagReport | null;
+    /** Last native transform diagnostic report (LIMB-001), if one ran. */
+    lastTransformDiag: TransformDiagReport | null;
   };
 }
 
@@ -58,6 +61,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   let diagRunning = false;
   let diagRun: DiagRun | null = null;
   let lastDiag: DiagReport | null = null;
+  // One diagnostic at a time (diagRunning covers both).
+  let tdiagRun: TransformDiagRun | null = null;
+  let lastTransformDiag: TransformDiagReport | null = null;
 
   // ---------------------------------------------------------- simulation
   // The core (or, until INT-001, the mock) owns all gameplay state. The
@@ -120,6 +126,23 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
           const summary = formatDiag(r);
           px.log.info("[device-validation] renderer-diag", summary, ...r.errors);
           if (!stopped) px.ui.toast(i18n.t("diag.result", { summary }));
+        });
+      },
+      transformDiagnostic: () => {
+        if (diagRunning || stopped) {
+          if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
+          return;
+        }
+        diagRunning = true;
+        px.ui.toast(i18n.t("diag.transform.running"));
+        tdiagRun = startTransformDiagnostic(px, { idPrefix, isStopped: () => stopped });
+        void tdiagRun.done.then((r) => {
+          diagRunning = false;
+          tdiagRun = null;
+          lastTransformDiag = r;
+          const summary = formatTransformDiag(r);
+          px.log.info("[device-validation] transform-diag", summary, ...r.errors);
+          if (!stopped) px.ui.toast(i18n.t("diag.transform.result", { summary }));
         });
       },
     }),
@@ -376,6 +399,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     }
     menus?.closePage();
     diagRun?.cancel(); // synchronous: pending promises may never run after unload
+    tdiagRun?.cancel();
     for (const r of removers) {
       try {
         r();
@@ -409,6 +433,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       ready,
       get lastDiag() {
         return lastDiag;
+      },
+      get lastTransformDiag() {
+        return lastTransformDiag;
       },
       get frames() {
         return frames;

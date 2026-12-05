@@ -341,3 +341,19 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - a plugin end-to-end case with toasts.
 
 **Not a device test.** This must not go into the DEVICE-001 or CLIENT-003 candidates until it is coordinated.
+
+## 14. LIMB-001 native transform diagnostic (branch `claude/transform-diag`, base develop `e61d2fa`)
+- New settings button **Transform diagnostic (20 s)** (EN/KO). It mounts one static tree of ~30 plain coloured views at the top-left, holds it, then removes it. No per-frame remount, no `ui.update`, no images, no viewport API, original geometry only.
+- What the owner should report (legend in the toast):
+  - R: red bars over grey references at `rotation` 30 and 90, with a yellow corner marker and a white centre dot. This settles degrees vs radians and centre vs corner pivot.
+  - M: an asymmetric flag, plain and with `scaleX: -1`.
+  - L: three overlapping squares, once with zIndex 3/1/2 (expected: red over blue over green) and once in tree order (expected: blue on top).
+  - C: 7 nested segments at +15° each. Do they stay connected, and which way do they curl?
+- Report line `[device-validation] transform-diag root=… mount=ok nodes=30 enqueueMs=… removed=yes errors=0`. It is exclusive with the renderer diagnostic. Unload calls `cancel()`, which removes the tree synchronously.
+- Tests: `tests/client/transform-diagnostic.test.ts`, 7 cases on the Sunbird-mode fake. Making `cancel()` skip cleanup fails 2 of them. `npm run test:all` → vitest 181/181, core 14/14. Builds: preview 161140 bytes, production 163524 bytes. **Fake host only. The visual answers need the device.**
+
+### 14a. #27 review fixes (ChatGPT probe caveat)
+- **Chain = nested-transform observation only.** Each child's translation is pre-compensated for a centre pivot (`chainChildOffset`: tx = −h/2·sinθ, ty = h/2 + h/2·cosθ, rounded to 0.5 pt). So the chain is expected to look connected only if rotation is about the centre **and** nested transforms compose. A gapped chain alone is not a host failure: the R row decides the pivot independently.
+- **Narrow phones.** The panel is now x 8..264 (≤ 280 pt) × 232. A pure centre-pivot model test checks that every row stays inside the panel, and that chain joints meet within 0.5 pt.
+- **`mountMs` → `enqueueMs`.** This is the time inside the synchronous `ui.mount` call only. It is not layout or render time, and no performance claim is made from it.
+- Tests are mock/static only.
