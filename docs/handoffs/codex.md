@@ -50,11 +50,12 @@ Agent: codex. Branch: `codex/core-002`. Base: develop `fe76e74`. The commit carr
 
 ## LIMB-001 headless articulation prototype
 
-Agent: codex. Branch: `codex/limb-001`. Base: develop `be50d48`. The commit carrying this section is the implementation head. Issue #23.
+Agent: codex. Branch: `codex/limb-001`. Initial base: develop `be50d48`. Synced with develop `e61d2fa` for the 16-part correction. Issue #23.
 
 - The isolated `src/core/experimental/limbs/index.ts` exports the built-in rig, validation, a forward-kinematics model and stand/rest/sleep presets. It is not imported by production. The shared simulation contract, survival state, save schema and renderer are unchanged.
-- The fixed 14-transform budget uses two torso sections, head, tail, two arm segments and three leg segments per side. The source study names 16 parts if both hands and feet are counted separately. This prototype reserves hands as forearm attachments, retaining articulated feet and a tail. Confirm that representation in presentation review before treating the IDs as a shared asset contract.
+- The corrected full rig has 16 independent transforms and 15 joints. Each forearm has a separately limited hand, with mirrored original wrist bounds: left −0.42 to +0.55 rad, right −0.55 to +0.42 rad. The hand IDs append to the full-rig solve order so previous part offsets stay stable. Omitting tail yields 15 transforms and 14 joints. Build the index map from the actual rig.
+- Every part exposes finite positive normalized `length` (local Y extent) and `width` (local X extent). These are original placeholder geometry for the future renderer. They do not participate in FK or represent collision shapes.
 - Construct `KinematicModel` once. `forward(angles, root, out?)` applies joint offsets from rest, clamps finite offsets to their limits, and writes parent-first `[x, y, angle]` triples into a caller-owned Float32Array if supplied. Units are normalized body heights, Y-up, radians, and positive angles are counterclockwise. Omitted angles default to zero. Rotation at root is in the root transform. Rig definition is copied, validated, and immutable.
 - Original numeric fixtures only. `tests/core/limbs.test.cjs` checks hierarchy, joint anchors, asymmetric limits, pose replay, malformed rigs, input detachment and rejection of nonfinite data.
-- Verification: 162 client tests and 16 core tests passed, strict typecheck and both builds passed, and the isolated module passed a standalone QuickJS pose/replay smoke test. No Android performance or presentation validation.
+- Verification: 174 client tests and 22 core tests passed, including eight limb tests. Strict typecheck and both builds passed. No Android performance or presentation validation.
 - Next: Claude and ChatGPT review part roles and presentation integration. Ragdoll physics, injury effects, runtime binding and real skins remain outside this isolated prototype.

@@ -3,6 +3,7 @@ export const PART_IDS = Object.freeze([
   "lowerTorso", "upperTorso", "head", "tail",
   "leftUpperArm", "leftForearm", "rightUpperArm", "rightForearm",
   "leftThigh", "leftShin", "leftFoot", "rightThigh", "rightShin", "rightFoot",
+  "leftHand", "rightHand",
 ] as const);
 
 export type PartId = typeof PART_IDS[number];
@@ -18,6 +19,9 @@ export interface JointDefinition {
 }
 export interface PartDefinition {
   readonly id: PartId;
+  /** Local Y and X extents, respectively, in normalized body-height units. */
+  readonly length: number;
+  readonly width: number;
   readonly joint: JointDefinition | null;
 }
 export interface Rig {
@@ -34,6 +38,11 @@ const known = new Set<string>(PART_IDS);
 
 function checked(value: number, limit: number, label: string): number {
   if (!Number.isFinite(value) || Math.abs(value) > limit) throw new RangeError(`Invalid ${label}`);
+  return value;
+}
+
+function extent(value: number, label: string): number {
+  if (checked(value, 1, label) <= 0) throw new RangeError(`Invalid ${label}`);
   return value;
 }
 
@@ -59,7 +68,9 @@ export function createRig(definitions: readonly PartDefinition[]): Rig {
         restAngle: checked(j.restAngle, Math.PI, "joint rest angle"), minAngle, maxAngle,
       });
     }
-    byId.set(part.id, Object.freeze({ id: part.id, joint }));
+    byId.set(part.id, Object.freeze({
+      id: part.id, joint, length: extent(part.length, "part length"), width: extent(part.width, "part width"),
+    }));
   }
   if (!byId.has("lowerTorso")) throw new RangeError("Missing lowerTorso root");
 
@@ -81,29 +92,32 @@ export function createRig(definitions: readonly PartDefinition[]): Rig {
   return Object.freeze({ parts: Object.freeze(parts) });
 }
 
-function segment(id: PartId, parent: PartId, parentAnchor: Vec2, childAnchor: Vec2, restAngle: number, minAngle: number, maxAngle: number): PartDefinition {
-  return { id, joint: { parent, parentAnchor, childAnchor, restAngle, minAngle, maxAngle } };
+function segment(
+  id: PartId, length: number, width: number, parent: PartId, parentAnchor: Vec2,
+  childAnchor: Vec2, minAngle: number, maxAngle: number,
+): PartDefinition {
+  return { id, length, width, joint: { parent, parentAnchor, childAnchor, restAngle: 0, minAngle, maxAngle } };
 }
 
-/**
- * Original placeholder anatomy. Four central parts and five limb segments per side
- * give 14 transforms. Hand artwork can attach to the forearms.
- */
+/** Original placeholder dimensions, anchors and joint limits. */
 export const anatomicalRig = createRig([
-  { id: "lowerTorso", joint: null },
-  segment("upperTorso", "lowerTorso", [0, 0.08], [0, -0.09], 0, -0.35, 0.35),
-  segment("head", "upperTorso", [0, 0.1], [0, -0.05], 0, -0.7, 0.7),
-  segment("tail", "lowerTorso", [-0.07, -0.025], [0.1, 0], 0, -1.05, 1.05),
-  segment("leftUpperArm", "upperTorso", [-0.085, 0.075], [0, 0.065], 0, -1.8, 1.8),
-  segment("leftForearm", "leftUpperArm", [0, -0.065], [0, 0.06], 0, -0.15, 2.2),
-  segment("rightUpperArm", "upperTorso", [0.085, 0.075], [0, 0.065], 0, -1.8, 1.8),
-  segment("rightForearm", "rightUpperArm", [0, -0.065], [0, 0.06], 0, -2.2, 0.15),
-  segment("leftThigh", "lowerTorso", [-0.052, -0.06], [0, 0.085], 0, -1.45, 1.55),
-  segment("leftShin", "leftThigh", [0, -0.085], [0, 0.085], 0, -2.25, 0.12),
-  segment("leftFoot", "leftShin", [0, -0.085], [-0.025, 0.015], 0, -0.65, 0.8),
-  segment("rightThigh", "lowerTorso", [0.052, -0.06], [0, 0.085], 0, -1.55, 1.45),
-  segment("rightShin", "rightThigh", [0, -0.085], [0, 0.085], 0, -0.12, 2.25),
-  segment("rightFoot", "rightShin", [0, -0.085], [0.025, 0.015], 0, -0.8, 0.65),
+  { id: "lowerTorso", length: 0.16, width: 0.17, joint: null },
+  segment("upperTorso", 0.20, 0.21, "lowerTorso", [0, 0.08], [0, -0.09], -0.35, 0.35),
+  segment("head", 0.16, 0.16, "upperTorso", [0, 0.1], [0, -0.05], -0.7, 0.7),
+  segment("tail", 0.045, 0.22, "lowerTorso", [-0.07, -0.025], [0.1, 0], -1.05, 1.05),
+  segment("leftUpperArm", 0.135, 0.055, "upperTorso", [-0.085, 0.075], [0, 0.065], -1.8, 1.8),
+  segment("leftForearm", 0.125, 0.048, "leftUpperArm", [0, -0.065], [0, 0.06], -0.15, 2.2),
+  segment("rightUpperArm", 0.135, 0.055, "upperTorso", [0.085, 0.075], [0, 0.065], -1.8, 1.8),
+  segment("rightForearm", 0.125, 0.048, "rightUpperArm", [0, -0.065], [0, 0.06], -2.2, 0.15),
+  segment("leftThigh", 0.18, 0.082, "lowerTorso", [-0.052, -0.06], [0, 0.085], -1.45, 1.55),
+  segment("leftShin", 0.18, 0.058, "leftThigh", [0, -0.085], [0, 0.085], -2.25, 0.12),
+  segment("leftFoot", 0.055, 0.105, "leftShin", [0, -0.085], [-0.025, 0.015], -0.65, 0.8),
+  segment("rightThigh", 0.18, 0.082, "lowerTorso", [0.052, -0.06], [0, 0.085], -1.55, 1.45),
+  segment("rightShin", 0.18, 0.058, "rightThigh", [0, -0.085], [0, 0.085], -0.12, 2.25),
+  segment("rightFoot", 0.055, 0.105, "rightShin", [0, -0.085], [0.025, 0.015], -0.8, 0.65),
+  // Hands append to the solve order, retaining existing full-rig part offsets.
+  segment("leftHand", 0.065, 0.052, "leftForearm", [0, -0.06], [0, 0.025], -0.42, 0.55),
+  segment("rightHand", 0.065, 0.052, "rightForearm", [0, -0.06], [0, 0.025], -0.55, 0.42),
 ]);
 
 const ROOT: RootTransform = Object.freeze({ x: 0, y: 0, angle: 0 });
@@ -118,7 +132,8 @@ export const POSES = Object.freeze({
   }),
   sleep: preset({ x: 0, y: -0.3, angle: -Math.PI / 2 }, {
     upperTorso: 0.28, head: 0.42, tail: -0.65, leftUpperArm: 0.5, leftForearm: 1.05,
-    rightUpperArm: -0.5, rightForearm: -1.05, leftThigh: 1.1, leftShin: -1.65, rightThigh: -1.05, rightShin: 1.6,
+    rightUpperArm: -0.5, rightForearm: -1.05, leftHand: 0.18, rightHand: -0.18,
+    leftThigh: 1.1, leftShin: -1.65, rightThigh: -1.05, rightShin: 1.6,
   }),
 });
 

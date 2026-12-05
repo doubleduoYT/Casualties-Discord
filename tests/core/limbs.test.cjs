@@ -4,9 +4,9 @@ const {
   anatomicalRig, createRig, KinematicModel, PART_IDS, POSES, POSE_STRIDE,
 } = require("../../src/core/experimental/limbs/index.ts");
 
-const root = { id: "lowerTorso", joint: null };
+const root = { id: "lowerTorso", length: 0.2, width: 0.2, joint: null };
 const joint = (id, parent, overrides = {}) => ({
-  id,
+  id, length: 0.2, width: 0.1,
   joint: {
     parent, parentAnchor: [0.5, 0], childAnchor: [0.25, 0],
     restAngle: 0, minAngle: -Math.PI / 2, maxAngle: Math.PI / 2,
@@ -22,17 +22,17 @@ function worldAnchor([x, y, angle], [ax, ay]) {
   return [x + ax * Math.cos(angle) - ay * Math.sin(angle), y + ax * Math.sin(angle) + ay * Math.cos(angle)];
 }
 
-test("default rig has exactly 14 anatomical parts and 13 parent-first joints", () => {
-  assert.equal(PART_IDS.length, 14);
-  assert.equal(anatomicalRig.parts.length, 14);
-  assert.equal(anatomicalRig.parts.filter(part => part.joint).length, 13);
+test("default rig has exactly 16 anatomical parts and 15 parent-first joints", () => {
+  assert.equal(PART_IDS.length, 16);
+  assert.equal(anatomicalRig.parts.length, 16);
+  assert.equal(anatomicalRig.parts.filter(part => part.joint).length, 15);
   const seen = new Set();
   for (const part of anatomicalRig.parts) {
     if (part.joint) assert.ok(seen.has(part.joint.parent));
     seen.add(part.id);
   }
   assert.deepEqual(createRig([...anatomicalRig.parts].reverse()).parts, anatomicalRig.parts);
-  assert.equal(createRig(anatomicalRig.parts.filter(part => part.id !== "tail")).parts.length, 13);
+  assert.equal(createRig(anatomicalRig.parts.filter(part => part.id !== "tail")).parts.length, 15);
 });
 
 test("forward kinematics rotates parent and child anchors and propagates down the chain", () => {
@@ -64,7 +64,7 @@ test("local offsets clamp at asymmetric bounds without affecting siblings", () =
 test("stand, rest, and sleep solve deterministically and preserve connected anchors", () => {
   const model = new KinematicModel();
   const other = new KinematicModel([...anatomicalRig.parts].reverse());
-  const out = new Float32Array(14 * POSE_STRIDE);
+  const out = new Float32Array(16 * POSE_STRIDE);
   const poses = Object.keys(POSES).map(name => {
     assert.equal(model.pose(name, out), out);
     assert.deepEqual(out, other.pose(name));
@@ -95,6 +95,9 @@ test("rig construction rejects missing parents, cycles, extra roots and malforme
     [root, joint("alien", "lowerTorso")],
     [root, joint("head", "lowerTorso", { minAngle: 0.5, maxAngle: -0.5 })],
     [root, joint("head", "lowerTorso", { parentAnchor: [Infinity, 0] })],
+    [{ ...root, length: 0 }],
+    [{ ...root, width: 1.01 }],
+    [{ ...root, width: NaN }],
   ];
   for (const rig of bad) assert.throws(() => createRig(rig), RangeError);
 });
@@ -112,4 +115,49 @@ test("rig detaches from caller mutations and bad pose input leaves an owned buff
   assert.throws(() => model.forward({}, undefined, new Float32Array(1)), RangeError);
   assert.throws(() => model.pose("__proto__"), RangeError);
   assert.deepEqual(out, before);
+});
+
+test("both wrists have independent bounds and align the hand anchors to their forearms", () => {
+  const model = new KinematicModel();
+  const standing = model.pose("stand");
+  const out = new Float32Array(48);
+  for (const [hand, arm, otherHand] of [
+    ["leftHand", "leftForearm", "rightHand"],
+    ["rightHand", "rightForearm", "leftHand"],
+  ]) {
+    const part = model.rig.parts.find(part => part.id === hand);
+    const wrist = part.joint;
+    assert.equal(wrist.parent, arm);
+    assert.ok(wrist.minAngle < 0 && wrist.maxAngle > 0);
+    for (const [requested, clamped] of [[99, wrist.maxAngle], [-99, wrist.minAngle]]) {
+      assert.equal(model.forward({ [hand]: requested }, undefined, out), out);
+      const palm = transform(model, out, hand);
+      const forearm = transform(model, out, arm);
+      near(palm[2] - forearm[2], clamped);
+      assert.notDeepEqual(palm, transform(model, standing, hand));
+      assert.deepEqual(forearm, transform(model, standing, arm));
+      assert.deepEqual(transform(model, out, otherHand), transform(model, standing, otherHand));
+      const a = worldAnchor(forearm, wrist.parentAnchor);
+      const b = worldAnchor(palm, wrist.childAnchor);
+      near(a[0], b[0]);
+      near(a[1], b[1]);
+    }
+  }
+  assert.equal(model.pose("stand", out), out);
+  assert.deepEqual(out, standing);
+});
+
+test("dimensions are immutable and the optional-tail rig uses its own reusable pose size", () => {
+  const model = new KinematicModel(anatomicalRig.parts.filter(part => part.id !== "tail"));
+  const buffer = new Float32Array(45);
+  assert.equal(model.rig.parts.length, 15);
+  assert.equal(model.rig.parts.filter(part => part.joint).length, 14);
+  for (const part of model.rig.parts) {
+    assert.ok(Object.isFrozen(part));
+    assert.ok(part.length > 0 && part.length <= 1);
+    assert.ok(part.width > 0 && part.width <= 1);
+  }
+  assert.equal(model.pose("sleep", buffer), buffer);
+  assert.deepEqual(buffer, model.pose("sleep"));
+  assert.throws(() => model.pose("sleep", new Float32Array(48)), RangeError);
 });
