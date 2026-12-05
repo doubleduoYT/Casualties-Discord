@@ -158,3 +158,88 @@ test("repeated save and load preserves sleep state and exact replay", () => {
   assert.equal(resumed.snapshot().condition, "awake");
   assert.equal(resumed.snapshot().revision, 243);
 });
+
+const resupply = { type: "resupply" };
+
+test("resupply recovers an empty-stock incapacitated v1 pet through existing care actions", () => {
+  const simulation = new Simulation();
+  const depleted = JSON.parse(simulation.save());
+  depleted.condition = "incapacitated";
+  Object.assign(depleted.stats, { health: 0, satiety: 0, hydration: 0 });
+  depleted.inventory = [];
+  depleted.pendingMicros = 250000;
+  assert.equal(simulation.load(JSON.stringify(depleted)).ok, true);
+
+  const result = simulation.dispatch(resupply);
+  assert.equal(result.ok, true);
+  const supplied = JSON.parse(simulation.save());
+  assert.deepEqual(supplied, {
+    ...depleted,
+    revision: depleted.revision + 1,
+    inventory: [{ itemId: "oat-bar", quantity: 2 }, { itemId: "water-flask", quantity: 2 }],
+  });
+  const restored = new Simulation();
+  assert.equal(restored.load(simulation.save()).ok, true);
+  for (const pet of [simulation, restored]) {
+    const before = pet.save();
+    assert.equal(pet.dispatch(resupply).reason, "supplies-available");
+    assert.equal(pet.save(), before);
+    assert.equal(pet.dispatch(feed).ok, true);
+    assert.equal(pet.dispatch(drink).ok, true);
+    assert.equal(pet.tick(0.75).condition, "awake");
+  }
+  assert.equal(restored.save(), simulation.save());
+});
+
+test("resupply while sleeping preserves existing stock, order and sleep", () => {
+  for (const quantity of [1, 5]) {
+    const simulation = new Simulation();
+    const save = JSON.parse(simulation.save());
+    save.inventory = [{ itemId: "water-flask", quantity }];
+    save.condition = "sleeping";
+    assert.equal(simulation.load(JSON.stringify(save)).ok, true);
+    const result = simulation.dispatch(resupply);
+    assert.equal(result.ok, true);
+    assert.equal(result.snapshot.condition, "sleeping");
+    assert.deepEqual(result.snapshot.inventory, [
+      { itemId: "water-flask", quantity }, { itemId: "oat-bar", quantity: 2 },
+    ]);
+    assert.equal(simulation.dispatch(feed).reason, "pet-sleeping");
+  }
+});
+
+test("repeated depletion and resupply cannot accumulate supplies", () => {
+  const simulation = new Simulation();
+  const save = JSON.parse(simulation.save());
+  save.inventory = [{ itemId: "water-flask", quantity: 5 }];
+  assert.equal(simulation.load(JSON.stringify(save)).ok, true);
+
+  for (let cycle = 0; cycle < 4; cycle++) {
+    const grant = simulation.dispatch(resupply);
+    assert.equal(grant.ok, true);
+    assert.deepEqual(grant.snapshot.inventory, [
+      { itemId: "water-flask", quantity: 5 }, { itemId: "oat-bar", quantity: 2 },
+    ]);
+    assert.equal(simulation.dispatch(resupply).reason, "supplies-available");
+    for (let use = 0; use < 2; use++) {
+      simulation.tick(1);
+      assert.equal(simulation.dispatch(feed).ok, true);
+    }
+    assert.equal(simulation.snapshot().inventory.length, 1);
+  }
+});
+
+test("resupply rejects dead pets and exhausted revision without changing state", () => {
+  const simulation = new Simulation();
+  const save = JSON.parse(simulation.save());
+  save.inventory = [];
+  for (const [state, reason] of [
+    [{ ...save, stats: { ...save.stats, health: 0 }, condition: "dead" }, "pet-dead"],
+    [{ ...save, revision: Number.MAX_SAFE_INTEGER }, "revision-limit"],
+  ]) {
+    assert.equal(simulation.load(JSON.stringify(state)).ok, true);
+    const before = simulation.save();
+    assert.equal(simulation.dispatch(resupply).reason, reason);
+    assert.equal(simulation.save(), before);
+  }
+});
