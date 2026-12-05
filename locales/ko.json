@@ -87,5 +87,10 @@
   "save.discarded": "새로 시작했어요. 새로운 진행 상황이 저장됐어요.",
   "save.discardFailed": "이전 저장 데이터를 교체하지 못했어요. 다음 저장 때 다시 시도할게요.",
   "settings.discardSave": "읽을 수 없는 저장 데이터 삭제",
-  "settings.discardSave.desc": "불러오기에 실패했을 때만 필요해요. 이전 저장 데이터를 새 펫으로 바꿔요."
+  "settings.discardSave.desc": "불러오기에 실패했을 때만 필요해요. 이전 저장 데이터를 새 펫으로 바꿔요.",
+  "settings.rendererDiag": "렌더러 진단 (10초)",
+  "settings.rendererDiag.desc": "왼쪽 위에 테스트 도형 3개를 10초 동안 보여줘요: 자홍색 사각형, 사탕 아이콘, 펫. 어떤 게 보였는지 알려 주세요.",
+  "diag.running": "진단 중: 왼쪽 위에서 자홍색 사각형, 사탕 아이콘, 펫을 찾아 주세요 (10초).",
+  "diag.result": "진단 완료: {summary}",
+  "diag.busy": "진단이 이미 실행 중이에요."
 }
