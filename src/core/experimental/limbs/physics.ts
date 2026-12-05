@@ -263,13 +263,15 @@ export class CosmeticPhysics {
     a[p + 2] += adjustment * ip;
     a[c + 2] -= adjustment * ic;
 
+    const wp = this.inverseMass[p / STRIDE], wc = this.inverseMass[c / STRIDE];
     for (let axis = 0; axis < 2; axis++) {
-      const pa = a[p + 2], ca = a[c + 2];
-      const px = j.parentAnchor[0] * Math.cos(pa) - j.parentAnchor[1] * Math.sin(pa);
-      const py = j.parentAnchor[0] * Math.sin(pa) + j.parentAnchor[1] * Math.cos(pa);
-      const cx = j.childAnchor[0] * Math.cos(ca) - j.childAnchor[1] * Math.sin(ca);
-      const cy = j.childAnchor[0] * Math.sin(ca) + j.childAnchor[1] * Math.cos(ca);
-      const wp = this.inverseMass[p / STRIDE], wc = this.inverseMass[c / STRIDE];
+      // The first axis changes both angles. Recompute for the second axis.
+      const ps = Math.sin(a[p + 2]), pc = Math.cos(a[p + 2]);
+      const cs = Math.sin(a[c + 2]), cc = Math.cos(a[c + 2]);
+      const px = j.parentAnchor[0] * pc - j.parentAnchor[1] * ps;
+      const py = j.parentAnchor[0] * ps + j.parentAnchor[1] * pc;
+      const cx = j.childAnchor[0] * cc - j.childAnchor[1] * cs;
+      const cy = j.childAnchor[0] * cs + j.childAnchor[1] * cc;
       const error = a[c + axis] - a[p + axis] + (axis === 0 ? cx - px : cy - py);
       const dp = axis === 0 ? -py : px;
       const dc = axis === 0 ? -cy : cx;
@@ -303,10 +305,11 @@ export class CosmeticPhysics {
       const j = this.joints[i];
       const { parent: p, child: c } = j, a = this.pose;
       const pa = a[p + 2], ca = a[c + 2];
-      const dx = a[c] - a[p] + j.childAnchor[0] * Math.cos(ca) - j.childAnchor[1] * Math.sin(ca)
-        - j.parentAnchor[0] * Math.cos(pa) + j.parentAnchor[1] * Math.sin(pa);
-      const dy = a[c + 1] - a[p + 1] + j.childAnchor[0] * Math.sin(ca) + j.childAnchor[1] * Math.cos(ca)
-        - j.parentAnchor[0] * Math.sin(pa) - j.parentAnchor[1] * Math.cos(pa);
+      const ps = Math.sin(pa), pc = Math.cos(pa), cs = Math.sin(ca), cc = Math.cos(ca);
+      const dx = a[c] - a[p] + j.childAnchor[0] * cc - j.childAnchor[1] * cs
+        - j.parentAnchor[0] * pc + j.parentAnchor[1] * ps;
+      const dy = a[c + 1] - a[p + 1] + j.childAnchor[0] * cs + j.childAnchor[1] * cc
+        - j.parentAnchor[0] * ps - j.parentAnchor[1] * pc;
       this.jointErrorValue = Math.max(this.jointErrorValue, Math.hypot(dx, dy));
       const relative = wrap(ca - pa - j.restAngle);
       this.angleErrorValue = Math.max(this.angleErrorValue, Math.abs(relative - clamp(relative, j.minAngle, j.maxAngle)));

@@ -211,3 +211,33 @@ test("supported quiet seed settles without waiting out its timeout", () => {
   assert.ok(sim.jointError <= 0.018 && sim.angleError <= 0.06);
   assert.equal(sim.recover(), true);
 });
+
+test("45 launch cases settle and replay exactly across elapsed partitions", () => {
+  for (const y of [0.8, 1.6, 3]) {
+    for (const angle of [-2, -1, 0, 1, 2]) {
+      for (const spin of [-4, 0, 4]) {
+        const label = `y=${y} angle=${angle} spin=${spin}`;
+        const launch = model.forward({}, { x: 0, y, angle });
+        const create = () => {
+          const engine = new CosmeticPhysics(model);
+          engine.setPosedPose(launch);
+          engine.enterRagdoll({ x: 1.5, y: 0, angle: spin });
+          return engine;
+        };
+        const whole = create(), split = create();
+        const wholePose = whole.readPose(), splitPose = split.readPose();
+        for (let batch = 0; batch < 240 && whole.settlement === "moving"; batch++) {
+          whole.advance(0.05);
+          split.advance(0.025);
+          split.advance(0.025);
+          assert.deepEqual(whole.readPose(wholePose), split.readPose(splitPose), label);
+          assert.equal(whole.settlement, split.settlement, label);
+          assert.ok(whole.jointError < 0.06, label);
+        }
+        assert.equal(whole.numericalResets, 0, label);
+        assert.equal(split.numericalResets, 0, label);
+        assert.equal(whole.settlement, "settled", label);
+      }
+    }
+  }
+});
