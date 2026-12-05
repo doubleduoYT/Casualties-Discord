@@ -1,4 +1,7 @@
-/** Experimental headless pose model. Coordinates are Y-up, in body-height units and radians. */
+/**
+ * Experimental side-view rig. Neutral faces +X, +Y is up, and positive angles
+ * rotate counterclockwise. All positions and dimensions use body-height units.
+ */
 export const PART_IDS = Object.freeze([
   "lowerTorso", "upperTorso", "head", "tail",
   "leftUpperArm", "leftForearm", "rightUpperArm", "rightForearm",
@@ -10,7 +13,9 @@ export type PartId = typeof PART_IDS[number];
 export type Vec2 = readonly [x: number, y: number];
 export interface JointDefinition {
   readonly parent: PartId;
+  /** Joint position relative to the parent box center in the parent's local axes. */
   readonly parentAnchor: Vec2;
+  /** The same joint relative to the child box center in the child's local axes. */
   readonly childAnchor: Vec2;
   readonly restAngle: number;
   /** Bounds on the requested angle offset from rest, inclusive. */
@@ -25,7 +30,7 @@ export interface PartDefinition {
   readonly joint: JointDefinition | null;
 }
 export interface Rig {
-  /** Stable parent-first order. Each part occupies three floats at index * POSE_STRIDE. */
+  /** Stable parent-first order. Each part occupies three floats: box-center x, box-center y and world angle. */
   readonly parts: readonly PartDefinition[];
 }
 export type JointAngles = Readonly<Partial<Record<PartId, number>>>;
@@ -102,42 +107,28 @@ function segment(
 /** Original placeholder dimensions, anchors and joint limits. */
 export const anatomicalRig = createRig([
   { id: "lowerTorso", length: 0.16, width: 0.17, joint: null },
-  segment("upperTorso", 0.20, 0.21, "lowerTorso", [0, 0.08], [0, -0.09], -0.35, 0.35),
-  segment("head", 0.16, 0.16, "upperTorso", [0, 0.1], [0, -0.05], -0.7, 0.7),
+  segment("upperTorso", 0.22, 0.21, "lowerTorso", [0, 0.08], [0, -0.11], -0.35, 0.35),
+  segment("head", 0.18, 0.16, "upperTorso", [0, 0.14], [0, -0.10], -0.7, 0.7),
   segment("tail", 0.045, 0.22, "lowerTorso", [-0.07, -0.025], [0.1, 0], -1.05, 1.05),
-  segment("leftUpperArm", 0.135, 0.055, "upperTorso", [-0.085, 0.075], [0, 0.065], -1.8, 1.8),
-  segment("leftForearm", 0.125, 0.048, "leftUpperArm", [0, -0.065], [0, 0.06], -0.15, 2.2),
-  segment("rightUpperArm", 0.135, 0.055, "upperTorso", [0.085, 0.075], [0, 0.065], -1.8, 1.8),
-  segment("rightForearm", 0.125, 0.048, "rightUpperArm", [0, -0.065], [0, 0.06], -2.2, 0.15),
-  segment("leftThigh", 0.18, 0.082, "lowerTorso", [-0.052, -0.06], [0, 0.085], -1.45, 1.55),
-  segment("leftShin", 0.18, 0.058, "leftThigh", [0, -0.085], [0, 0.085], -2.25, 0.12),
-  segment("leftFoot", 0.055, 0.105, "leftShin", [0, -0.085], [-0.025, 0.015], -0.65, 0.8),
-  segment("rightThigh", 0.18, 0.082, "lowerTorso", [0.052, -0.06], [0, 0.085], -1.55, 1.45),
-  segment("rightShin", 0.18, 0.058, "rightThigh", [0, -0.085], [0, 0.085], -0.12, 2.25),
-  segment("rightFoot", 0.055, 0.105, "rightShin", [0, -0.085], [0.025, 0.015], -0.8, 0.65),
+  segment("leftUpperArm", 0.135, 0.055, "upperTorso", [0, 0.075], [0, 0.065], -1.8, 1.8),
+  segment("leftForearm", 0.125, 0.048, "leftUpperArm", [0, -0.065], [0, 0.06], 0, 2.2),
+  segment("rightUpperArm", 0.135, 0.055, "upperTorso", [0, 0.075], [0, 0.065], -1.8, 1.8),
+  segment("rightForearm", 0.125, 0.048, "rightUpperArm", [0, -0.065], [0, 0.06], 0, 2.2),
+  segment("leftThigh", 0.20, 0.082, "lowerTorso", [0, -0.06], [0, 0.10], -1.45, 1.55),
+  segment("leftShin", 0.19, 0.058, "leftThigh", [0, -0.10], [0, 0.095], -2.25, 0),
+  segment("leftFoot", 0.05, 0.105, "leftShin", [0, -0.095], [-0.025, 0.005], -0.65, 0.8),
+  segment("rightThigh", 0.20, 0.082, "lowerTorso", [0, -0.06], [0, 0.10], -1.45, 1.55),
+  segment("rightShin", 0.19, 0.058, "rightThigh", [0, -0.10], [0, 0.095], -2.25, 0),
+  segment("rightFoot", 0.05, 0.105, "rightShin", [0, -0.095], [-0.025, 0.005], -0.65, 0.8),
   // Hands append to the solve order, retaining existing full-rig part offsets.
   segment("leftHand", 0.065, 0.052, "leftForearm", [0, -0.06], [0, 0.025], -0.42, 0.55),
   segment("rightHand", 0.065, 0.052, "rightForearm", [0, -0.06], [0, 0.025], -0.55, 0.42),
 ]);
 
 const ROOT: RootTransform = Object.freeze({ x: 0, y: 0, angle: 0 });
+const REST_ANGLES: JointAngles = Object.freeze({});
 type Preset = Readonly<{ root: RootTransform; angles: JointAngles }>;
-function preset(root: RootTransform, angles: JointAngles): Preset {
-  return Object.freeze({ root: Object.freeze(root), angles: Object.freeze(angles) });
-}
-export const POSES = Object.freeze({
-  stand: preset(ROOT, {}),
-  rest: preset({ x: 0, y: -0.12, angle: 0 }, {
-    upperTorso: -0.18, head: 0.16, leftThigh: 1.2, leftShin: -1.6, rightThigh: -1.2, rightShin: 1.6,
-  }),
-  sleep: preset({ x: 0, y: -0.3, angle: -Math.PI / 2 }, {
-    upperTorso: 0.28, head: 0.42, tail: -0.65, leftUpperArm: 0.5, leftForearm: 1.05,
-    rightUpperArm: -0.5, rightForearm: -1.05, leftHand: 0.18, rightHand: -0.18,
-    leftThigh: 1.1, leftShin: -1.65, rightThigh: -1.05, rightShin: 1.6,
-  }),
-});
-
-export type PoseName = keyof typeof POSES;
+export type PoseName = "stand" | "rest" | "sleep";
 
 /** Compiles the hierarchy once. Reuse a caller-owned buffer for allocation-free solves. */
 export class KinematicModel {
@@ -150,7 +141,7 @@ export class KinematicModel {
     this.parentIndices = this.rig.parts.map(({ joint }) => joint ? indices.get(joint.parent)! * POSE_STRIDE : -1);
   }
 
-  forward(angles: JointAngles = {}, root: RootTransform = ROOT, out = new Float32Array(this.rig.parts.length * POSE_STRIDE)): Float32Array {
+  forward(angles: JointAngles = REST_ANGLES, root: RootTransform = ROOT, out: Float32Array = new Float32Array(this.rig.parts.length * POSE_STRIDE)): Float32Array {
     const { parts } = this.rig;
     if (out.length !== parts.length * POSE_STRIDE) throw new RangeError("Invalid pose buffer size");
     const rootX = checked(root.x, MAX_COORDINATE, "root x");
@@ -193,6 +184,36 @@ export class KinematicModel {
     return this.forward(predefined.angles, predefined.root, out);
   }
 }
+
+/** Ground a canonical pose by its lowest rotated box edge. Computed once per preset. */
+function groundPreset(model: KinematicModel, angle: number, angles: JointAngles): Preset {
+  const pose = model.forward(angles, { x: 0, y: 0, angle });
+  let lowest = Infinity;
+  for (let index = 0; index < model.rig.parts.length; index++) {
+    const { length, width } = model.rig.parts[index];
+    const offset = index * POSE_STRIDE;
+    const rotation = pose[offset + 2];
+    const halfHeight = (Math.abs(Math.cos(rotation)) * length + Math.abs(Math.sin(rotation)) * width) / 2;
+    lowest = Math.min(lowest, pose[offset + 1] - halfHeight);
+  }
+  return Object.freeze({ root: Object.freeze({ x: 0, y: -lowest, angle }), angles: Object.freeze(angles) });
+}
+
+const canonicalModel = new KinematicModel();
+export const POSES: Readonly<Record<PoseName, Preset>> = Object.freeze({
+  stand: groundPreset(canonicalModel, 0, REST_ANGLES),
+  rest: groundPreset(canonicalModel, 0, {
+    upperTorso: -0.12, head: 0.10, leftUpperArm: 0.22, rightUpperArm: 0.22,
+    leftForearm: 0.55, rightForearm: 0.55,
+    leftThigh: 1.35, rightThigh: 1.35, leftShin: -1.65, rightShin: -1.65, leftFoot: 0.3, rightFoot: 0.3,
+  }),
+  sleep: groundPreset(canonicalModel, -Math.PI / 2, {
+    upperTorso: 0.20, head: 0.23, tail: -0.6,
+    leftUpperArm: 0.9, rightUpperArm: 0.9, leftForearm: 1.05, rightForearm: 1.05,
+    leftHand: 0.18, rightHand: 0.18,
+    leftThigh: 1.25, rightThigh: 1.25, leftShin: -1.7, rightShin: -1.7,
+  }),
+});
 
 function requestedAngle(angles: JointAngles, id: PartId): number {
   return Object.prototype.hasOwnProperty.call(angles, id) ? angles[id]! : 0;

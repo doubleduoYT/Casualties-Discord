@@ -59,3 +59,10 @@ Agent: codex. Branch: `codex/limb-001`. Initial base: develop `be50d48`. Synced 
 - Original numeric fixtures only. `tests/core/limbs.test.cjs` checks hierarchy, joint anchors, asymmetric limits, pose replay, malformed rigs, input detachment and rejection of nonfinite data.
 - Verification: 174 client tests and 22 core tests passed, including eight limb tests. Strict typecheck and both builds passed. No Android performance or presentation validation.
 - Next: Claude and ChatGPT review part roles and presentation integration. Ragdoll physics, injury effects, runtime binding and real skins remain outside this isolated prototype.
+
+### Canonical side view
+
+- Neutral facing is +X with +Y up and CCW radians. Left and right IDs remain anatomical. Projected shoulder anchors coincide, as do hip anchors. Both elbows flex toward +X and both knees flex toward −X from neutral. Facing reflection and layer ordering are client responsibilities.
+- Each transform is the geometric box center. In its local frame, X is the width axis and +Y is the length axis. Parent and child anchors are relative to their own centers in their own local axes. The root transform positions the lower-torso center. Direct FK defaults to an origin at that center.
+- The full canonical stand spans y=0 at the soles to y=1 at the crown, up to Float32 round-off. Rest and sleep also ground their lowest rotated box at y=0. Canonical root translations use the full authored rig. Custom profiles can supply an explicit root via FK to ground different geometry. Use y=0 as the screen-floor reference when presenting canonical poses.
+- TypeScript 5.9 accepts caller-owned Float32Array views, including the default ArrayBufferLike type. The experiment is included in the strict project typecheck used by CI. Verified 174 client tests, 24 core tests and both builds. Actual native articulation remains untested.

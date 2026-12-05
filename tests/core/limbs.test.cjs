@@ -130,7 +130,7 @@ test("both wrists have independent bounds and align the hand anchors to their fo
     assert.equal(wrist.parent, arm);
     assert.ok(wrist.minAngle < 0 && wrist.maxAngle > 0);
     for (const [requested, clamped] of [[99, wrist.maxAngle], [-99, wrist.minAngle]]) {
-      assert.equal(model.forward({ [hand]: requested }, undefined, out), out);
+      assert.equal(model.forward({ [hand]: requested }, POSES.stand.root, out), out);
       const palm = transform(model, out, hand);
       const forearm = transform(model, out, arm);
       near(palm[2] - forearm[2], clamped);
@@ -160,4 +160,48 @@ test("dimensions are immutable and the optional-tail rig uses its own reusable p
   assert.equal(model.pose("sleep", buffer), buffer);
   assert.deepEqual(buffer, model.pose("sleep"));
   assert.throws(() => model.pose("sleep", new Float32Array(48)), RangeError);
+});
+
+test("side-view shoulders and hips coincide, and both elbows and knees flex anatomically", () => {
+  const model = new KinematicModel();
+  const stand = model.pose("stand");
+  for (const segment of ["UpperArm", "Thigh"]) {
+    const left = model.rig.parts.find(part => part.id === `left${segment}`);
+    const right = model.rig.parts.find(part => part.id === `right${segment}`);
+    assert.equal(left.joint.parent, right.joint.parent);
+    assert.deepEqual(left.joint.parentAnchor, right.joint.parentAnchor);
+    assert.deepEqual(transform(model, stand, left.id), transform(model, stand, right.id));
+  }
+  for (const side of ["left", "right"]) {
+    const allowed = model.forward({ [`${side}Forearm`]: 0.7, [`${side}Shin`]: -0.7 });
+    const reversed = model.forward({ [`${side}Forearm`]: -0.7, [`${side}Shin`]: 0.7 });
+    const neutral = model.forward();
+    assert.ok(transform(model, allowed, `${side}Hand`)[0] > transform(model, neutral, `${side}Hand`)[0]);
+    assert.ok(transform(model, allowed, `${side}Foot`)[0] < transform(model, neutral, `${side}Foot`)[0]);
+    assert.deepEqual(reversed, neutral);
+  }
+});
+
+test("canonical poses contact y=0 and the standing geometry is one body height", () => {
+  const model = new KinematicModel();
+  const heights = {};
+  for (const name of Object.keys(POSES)) {
+    const pose = model.pose(name);
+    const corners = model.rig.parts.flatMap(({ id, length, width }) => {
+      const t = transform(model, pose, id);
+      return [-width / 2, width / 2].flatMap(x =>
+        [-length / 2, length / 2].map(y => worldAnchor(t, [x, y])[1]));
+    });
+    near(Math.min(...corners), 0);
+    heights[name] = Math.max(...corners);
+    for (const pair of [["leftForearm", "rightForearm"], ["leftShin", "rightShin"]]) {
+      near(transform(model, pose, pair[0])[2], transform(model, pose, pair[1])[2]);
+    }
+  }
+  near(heights.stand, 1);
+  assert.ok(heights.sleep < heights.rest && heights.rest < heights.stand);
+  const standing = model.pose("stand");
+  const foot = transform(model, standing, "leftFoot");
+  assert.ok(foot[0] > transform(model, standing, "leftShin")[0]);
+  near(foot[1] - model.rig.parts.find(part => part.id === "leftFoot").length / 2, 0);
 });
