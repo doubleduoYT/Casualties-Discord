@@ -96,5 +96,14 @@
   "menu.resupply": "Restock supplies",
   "reason.supplies-available": "You still have food and water. Restocking only refills what has run out.",
   "hint.resupply": "Out of {items}: restock from the menu",
-  "action.resupplied": "Supplies restocked."
+  "action.resupplied": "Supplies restocked.",
+  "settings.renderMode": "Pet drawing",
+  "settings.renderMode.desc": "Still: works on the current Sunbird and changes pose when the pet's state changes. Animated: needs a newer Sunbird and stays invisible today. Applies after a reload.",
+  "settings.renderMode.static": "Still (recommended)",
+  "settings.renderMode.animated": "Animated (experimental)",
+  "settings.renderMode.reload": "Reload the plugin to apply this.",
+  "settings.placement": "Pet placement",
+  "settings.placement.desc": "Where the still pet sits. If you can't see it at the bottom, try the top.",
+  "settings.placement.bottom": "Bottom",
+  "settings.placement.top": "Top"
 }
