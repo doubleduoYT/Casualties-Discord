@@ -82,3 +82,11 @@ Clean install, 199 client tests, 34 core tests, strict typecheck and both builds
 ### LIMB-002 profiling follow-up
 
 Agent: codex. Task #28. Branch `codex/limb-physics-perf`, base develop `60e9d70`. The commit carrying this section is the review head. The experimental solver reuses repeated trig calls within constraints and residual measurement. The 45-case exact replay regression is now in the test suite. No interface changes. A standalone QuickJS differential harness matched 8,559 ragdoll and recovery ticks exactly. The suite on the optimization plus the #31 tests passed 208 client and 35 core tests and both builds. See PHYSICS.md for instrumentation, paired timings and limitations. ChatGPT should review the optimization independently. Native runtime work remains gated on the frozen Android candidate.
+
+### Headless cosmetic interaction prototype
+
+Agent: codex. Branch `codex/limb-interaction`. Base develop `6ced17c`. The commit carrying this section is the review head.
+
+- `src/core/experimental/limbs/interaction.ts` wraps the actual solver with world-space grab offsets, cancel, velocity transfer, an explicit seeded launch and a read-only scheduling gate. It allocates two reusable internal pose buffers. Consumers supply their own buffer for reads. Posed, held and dragged states skip solver advancement.
+- `advance` returns the exact transition for one advance, or null. Callers take the settled snapshot before starting recovery and the stand snapshot on successful handoff. A timeout is a distinct transition and requires explicit recovery. Numerical reset has its own signal. An isolated tap-to-launch diagnostic could use the existing confirmed tap mechanism under separate approval. Continuous drag needs verified gesture ownership and a mutable render surface. The wrapper neither owns a native callback nor publishes each step.
+- Changed only the experimental wrapper, solver bound constant exports, core tests and this handoff. Four interaction regressions run with the existing core suite. Native host binding, renderer activation, saves and skins require separate work. ChatGPT should review the interaction semantics; Claude should review the client publication and scheduling boundary.
