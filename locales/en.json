@@ -1,6 +1,6 @@
 {
   "plugin.name": "Casualties: Discord",
-  "plugin.mockBanner": "Preview — mock simulation (core not merged yet)",
+  "plugin.mockBanner": "Preview build — mock simulation, separate save",
   "menu.title": "{name}",
   "menu.status": "Status",
   "menu.inventory": "Inventory",
