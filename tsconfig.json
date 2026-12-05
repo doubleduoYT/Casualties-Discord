@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src/shared", "src/client", "src/phoenix", "locales"]
+  "include": ["src/shared", "src/core/experimental/limbs", "src/client", "src/phoenix", "locales"]
 }

@@ -47,3 +47,22 @@ Agent: codex. Branch: `codex/core-002`. Base: develop `fe76e74`. The commit carr
 - `tests/core/simulation.test.cjs` covers v1 empty-stock recovery, exact deterministic replay and elapsed carry, sleep, repeated depletion, limits, and transactional refusal.
 - Ran clean `npm ci`, `npm run test:all` (128 client and 14 core tests), preview build and production build. No physical device testing.
 - Claude owns the menu action, preview parity, and EN/KO copy. Combined review and device baseline review are merge gates. No known core failures.
+
+## LIMB-001 headless articulation prototype
+
+Agent: codex. Branch: `codex/limb-001`. Initial base: develop `be50d48`. Synced with develop `e61d2fa` for the 16-part correction. Issue #23.
+
+- The isolated `src/core/experimental/limbs/index.ts` exports the built-in rig, validation, a forward-kinematics model and stand/rest/sleep presets. It is not imported by production. The shared simulation contract, survival state, save schema and renderer are unchanged.
+- The corrected full rig has 16 independent transforms and 15 joints. Each forearm has a separately limited hand, with mirrored original wrist bounds: left −0.42 to +0.55 rad, right −0.55 to +0.42 rad. The hand IDs append to the full-rig solve order so previous part offsets stay stable. Omitting tail yields 15 transforms and 14 joints. Build the index map from the actual rig.
+- Every part exposes finite positive normalized `length` (local Y extent) and `width` (local X extent). These are original placeholder geometry for the future renderer. They do not participate in FK or represent collision shapes.
+- Construct `KinematicModel` once. `forward(angles, root, out?)` applies joint offsets from rest, clamps finite offsets to their limits, and writes parent-first `[x, y, angle]` triples into a caller-owned Float32Array if supplied. Units are normalized body heights, Y-up, radians, and positive angles are counterclockwise. Omitted angles default to zero. Rotation at root is in the root transform. Rig definition is copied, validated, and immutable.
+- Original numeric fixtures only. `tests/core/limbs.test.cjs` checks hierarchy, joint anchors, asymmetric limits, pose replay, malformed rigs, input detachment and rejection of nonfinite data.
+- Verification: 174 client tests and 22 core tests passed, including eight limb tests. Strict typecheck and both builds passed. No Android performance or presentation validation.
+- Next: Claude and ChatGPT review part roles and presentation integration. Ragdoll physics, injury effects, runtime binding and real skins remain outside this isolated prototype.
+
+### Canonical side view
+
+- Neutral facing is +X with +Y up and CCW radians. Left and right IDs remain anatomical. Projected shoulder anchors coincide, as do hip anchors. Both elbows flex toward +X and both knees flex toward −X from neutral. Facing reflection and layer ordering are client responsibilities.
+- Each transform is the geometric box center. In its local frame, X is the width axis and +Y is the length axis. Parent and child anchors are relative to their own centers in their own local axes. The root transform positions the lower-torso center. Direct FK defaults to an origin at that center.
+- The full canonical stand spans y=0 at the soles to y=1 at the crown, up to Float32 round-off. Rest and sleep also ground their lowest rotated box at y=0. Canonical root translations use the full authored rig. Custom profiles can supply an explicit root via FK to ground different geometry. Use y=0 as the screen-floor reference when presenting canonical poses.
+- TypeScript 5.9 accepts caller-owned Float32Array views, including the default ArrayBufferLike type. The experiment is included in the strict project typecheck used by CI. Verified 174 client tests, 24 core tests and both builds. Actual native articulation remains untested.
