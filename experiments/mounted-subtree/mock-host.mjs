@@ -143,7 +143,7 @@ export class MockMountedSubtreeHost {
   // Transport failure after submission is ambiguous: no retry or rollback.
   failSubmitted(owner, handle, sequence) {
     const record = this.#owned(owner, handle);
-    if (!record || record.quarantined || record.pending?.sequence !== sequence
+    if (!record || record.quarantined || !record.pending || record.pending.sequence !== sequence
       || record.pending.phase === "queued") return false;
     this.#quarantine(record);
     return true;
@@ -151,7 +151,7 @@ export class MockMountedSubtreeHost {
 
   #matching(owner, handle, sequence, phase) {
     const record = this.#owned(owner, handle);
-    return record && !record.quarantined && record.pending?.sequence === sequence
+    return record && !record.quarantined && record.pending && record.pending.sequence === sequence
       && record.pending.phase === phase ? record : null;
   }
 

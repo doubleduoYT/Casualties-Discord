@@ -296,3 +296,17 @@ test("ambiguous submitted failure isolates the affected mount and rejects late w
   assert.equal(await healthy.application, "applied");
   assert.deepEqual(hand(host, other, sibling), { translateX: 1 });
 });
+
+
+test("missing or malformed dispatch identity is rejected without throwing", async () => {
+  const { host, owner, handle } = setup();
+  for (const sequence of [undefined, null, NaN, Infinity, "1", 0]) {
+    for (const action of ["dispatch", "submit", "applySubmitted", "acknowledge", "failSubmitted"]) {
+      assert.equal(host[action](owner, handle, sequence), false);
+    }
+  }
+  const request = host.enqueue(owner, handle, batch(handle, 1));
+  assert.equal(host.dispatch(owner, handle, undefined), false);
+  assert.equal(host.dispatch(owner, handle, 1), true);
+  assert.equal(await request.application, "applied");
+});
