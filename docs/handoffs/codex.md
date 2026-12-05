@@ -66,3 +66,9 @@ Agent: codex. Branch: `codex/limb-001`. Initial base: develop `be50d48`. Synced 
 - Each transform is the geometric box center. In its local frame, X is the width axis and +Y is the length axis. Parent and child anchors are relative to their own centers in their own local axes. The root transform positions the lower-torso center. Direct FK defaults to an origin at that center.
 - The full canonical stand spans y=0 at the soles to y=1 at the crown, up to Float32 round-off. Rest and sleep also ground their lowest rotated box at y=0. Canonical root translations use the full authored rig. Custom profiles can supply an explicit root via FK to ground different geometry. Use y=0 as the screen-floor reference when presenting canonical poses.
 - TypeScript 5.9 accepts caller-owned Float32Array views, including the default ArrayBufferLike type. The experiment is included in the strict project typecheck used by CI. Verified 174 client tests, 24 core tests and both builds. Actual native articulation remains untested.
+
+## LIMB-002 cosmetic articulated physics
+
+Agent: codex. Branch: `codex/limb-002`. Base: develop `4011921`. Issue #28. Source: `src/core/experimental/limbs/physics.ts`; interface and measurements: `src/core/experimental/limbs/PHYSICS.md`. Eight numerical regression tests and a reproducible standalone QuickJS benchmark are in `tests/core/`.
+
+Clean install, strict typecheck, 187 client and 32 core tests, and both builds passed. Benchmark results document cloud x64 batch averages separately from provisional Android targets. Settlement and timeout are distinct; recovery from timeout is explicitly opted into. No runtime renderer, survival, injury, persistence, shared-contract or asset changes. Next: independent review of solver, API and client handoff. No physical-device claim.
