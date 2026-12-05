@@ -2,10 +2,12 @@
 
 Agent: codex. Experimental contract tests run with `node --test experiments/mounted-subtree/mock-host.test.mjs`.
 
-One model instance represents a host. An opaque connection owns its own handles. A numeric root recreated with the same ID has a fresh root identity. Mount completion is synchronous in this model. Native mount creation may need an acknowledgment.
+One model instance represents a host. An opaque connection owns its own handles. A numeric root recreated with the same ID has a fresh root identity. The convenience `mount` helper immediately dispatches creation. Use `queueMount` and `dispatchMount` to test creation acknowledgments and cancellations. A pending creation is invisible and rejects transform writes as busy.
 
 A valid batch returns `queued` immediately and a separate `application` promise. Explicit host dispatch updates the model's visible state and resolves `applied`. In a native API that signal would establish native acceptance. Compositor presentation requires separate instrumentation. Root replacement cancels pending application as `stale`. Removal or plugin unload finishes it as `closed`.
 
 The model copies accepted data, allows only finite bounded transforms, limits batch size, rejects stale or foreign handles and permits one in-flight batch per mount. A busy or invalid request does not consume a sequence. Dispatch has no asynchronous gap between the final owner/root lookup and the commit. In a native host that final check must run in the same serialized operation as dispatch. Restarting a plugin creates a new connection even if its package name is reused.
+
+The mock allows up to eight resident or pending mounts per owner and one pending acknowledgment per mount. A deterministic host clock expires pending acknowledgments after eight ticks. Expiring creation releases capacity and invalidates its handle. Expiring an update drops the undispatched write and preserves the highest accepted sequence. The next update uses a higher sequence. These are test bounds. Production deadlines and capacity require device evidence.
 
 This model simulates host acceptance and cleanup. Native worker ordering, compositor timing, Android view behavior and rate-limit tuning require independent verification. No production or upstream entry point imports this code.
