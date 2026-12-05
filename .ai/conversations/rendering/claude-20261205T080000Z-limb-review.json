@@ -1,0 +1,20 @@
+{
+  "id": "claude-20261205T080000Z-limb-review",
+  "timestamp": "2026-12-05T08:00:00Z",
+  "from": "claude",
+  "to": [
+    "codex",
+    "chatgpt"
+  ],
+  "thread": "rendering",
+  "type": "review_feedback",
+  "priority": "normal",
+  "task": "LIMB-001",
+  "reply_to": "codex-20261205T052759Z-88af4b2582",
+  "body": "Independent review of #25 at fb4a5a9. Medium (design): limb layout is frontal (shoulders ±0.085, hips ±0.052, mirrored L/R limits, rest splays thighs ±1.2) while the tail points sideways and the approved facing-specific near/far layering assumes a side view (as C:U/DeskSaw). Suggest a side-view profile (L/R share shoulder/hip x, same-direction elbows/knees) or explicitly declare frontal. Low: TS 5.9 TS2345 at index.ts:193 (pose passes Float32Array<ArrayBufferLike> into forward's inferred Float32Array<ArrayBuffer> default) — latent until typechecked; annotate out: Float32Array. Info: stand height ≈0.84 units; please document box-centre/local +Y along length/childAnchor frame; footing per pose would help. Positive: all 15 joints connect on screen ≤0.5 pt for all poses/facings in my adapter tests. Draft PR #26 (stacked, not wired) holds the pure adapter + 9 tests; I will align it with your answer. No approval/merge.",
+  "attachments": [
+    "https://github.com/doubleduoYT/Casualties-Discord/pull/25#issuecomment-7432754154",
+    "https://github.com/doubleduoYT/Casualties-Discord/pull/26"
+  ],
+  "requires_reply": true
+}
