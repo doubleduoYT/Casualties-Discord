@@ -20,6 +20,10 @@ import { MenuPresenter } from "./menus";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
 import { StaticPetView } from "./staticPet";
+import { SpeechBubbleView } from "./speechBubble";
+import { DEFAULT_POOLS, type Trigger } from "../client/dialogue/engine";
+import { SpeechPresenter } from "../client/render/speechPresenter";
+import { present } from "../client/presentation/mapper";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
 import type { SimulationProvider } from "./provider";
 import { DebouncedStore, PhoenixStoragePort, STORAGE_KEYS, type ClientSave } from "./storage";
@@ -45,6 +49,9 @@ export interface PluginHandle {
     attachedEvents: string[];
     /** Last renderer diagnostic report (CLIENT-003), if one ran. */
     lastDiag: DiagReport | null;
+    /** DIALOGUE-001 speech (static mode only). */
+    speech: SpeechPresenter | null;
+    bubble: SpeechBubbleView | null;
   };
 }
 
@@ -71,6 +78,8 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   // ---------------------------------------------------------- settings
   let pet: PetController | null = null;
   let staticPet: StaticPetView | null = null;
+  let speech: SpeechPresenter | null = null;
+  let bubble: SpeechBubbleView | null = null;
   let renderer: PhoenixRenderer | null = null;
   let menus: MenuPresenter | null = null;
   let activity: DiscordActivityBridge | null = null;
@@ -99,6 +108,10 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       },
       onRenderMode: () => px.ui.toast(i18n.t("settings.renderMode.reload")),
       onPlacement: () => applyPetSettings(),
+      onSpeech: (v) => {
+        speech?.setMuted(!v);
+        syncSpeech();
+      },
       rendererDiagnostic: () => {
         if (diagRunning || stopped) {
           if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
@@ -128,6 +141,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   function applyLocale(choice: string) {
     if (choice === "en" || choice === "ko") {
       i18n.locale = choice;
+      speech?.setPools(DEFAULT_POOLS[i18n.locale]);
       store.write(LOCALE_KEY, choice);
       store.flush();
     } else {
@@ -136,6 +150,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
         .then((u) => {
           const loc = resolveLocale((u as { locale?: string } | null)?.locale);
           i18n.locale = loc;
+          speech?.setPools(DEFAULT_POOLS[i18n.locale]);
           store.write(LOCALE_KEY, loc);
         })
         .catch(() => undefined);
@@ -168,9 +183,16 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     try {
       staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main") }, staticConfig());
       px.log.info("[device-validation] pet render mode: static");
+      // DIALOGUE-001: whole lines in a native bubble, one mount per line.
+      speech = new SpeechPresenter(DEFAULT_POOLS[i18n.locale]);
+      speech.setMuted(settings.speech === false);
+      bubble = new SpeechBubbleView(px, { idPrefix });
     } catch (err) {
       px.log.warn("pet rendering unavailable, menus only:", String(err));
       staticPet = null;
+      speech = null;
+      bubble?.dispose();
+      bubble = null;
     }
   } else try {
     renderer = new PhoenixRenderer(px, {
@@ -208,8 +230,35 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     pet = null;
   }
 
+  /** Quiet while asleep or down; shows the current complete line (or nothing) next to the pet. */
+  function syncSpeech() {
+    if (!speech || !bubble || !staticPet) return;
+    const p = present(sim.snapshot());
+    speech.setSleeping(p.sleeping || p.incapacitated || p.dead);
+    const c = staticPet.config;
+    bubble.show(speech.current(), { visible: c.visible, placement: c.placement, x: c.x, size: c.size, edgeOffset: c.edgeOffset });
+  }
+  /** Event-driven line; rate-limited by SpeechPresenter. The line appears once fully "typed". */
+  function say(trigger: Trigger, priority = false) {
+    if (!speech) return;
+    syncSpeech(); // sleeping state first, so a wake-up line is not suppressed
+    speech.say(trigger, priority);
+    syncSpeech();
+  }
+
+  /**
+   * The only way the static pet's config changes: the bubble follows in the
+   * same call, so hiding the pet removes its bubble synchronously (codex review
+   * on #22: a bubble must never outlive its pet until the next loop tick).
+   */
+  function setStaticPet(patch: Parameters<StaticPetView["setConfig"]>[0]) {
+    if (!staticPet) return;
+    staticPet.setConfig(patch);
+    syncSpeech();
+  }
+
   function applyPetSettings() {
-    staticPet?.setConfig(staticConfig());
+    setStaticPet(staticConfig());
     if (!pet) return;
     const s = sanitize(settings);
     pet.setConfig({ size: s.size, opacity: s.opacity, floorOffset: s.floorOffset, wander: settings.wander });
@@ -226,22 +275,30 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     setPalette: (p) => {
       clientSave.palette = p;
       pet?.setAppearance({ palette: p });
-      staticPet?.setConfig({ palette: p });
+      setStaticPet({ palette: p });
       store.write(STORAGE_KEYS.client, { ...clientSave });
     },
     petVisible: () => (staticPet ? staticPet.config.visible : (pet?.isVisible ?? false)),
     togglePet: () => {
       if (staticPet) {
         clientSave.visible = !staticPet.config.visible;
-        staticPet.setConfig({ visible: clientSave.visible && !!settings.showPet });
+        setStaticPet({ visible: clientSave.visible && !!settings.showPet });
         return;
       }
       if (!pet) return;
       clientSave.visible = !pet.isVisible;
       pet.setVisible(clientSave.visible && settings.showPet);
     },
-    petNow: () => (staticPet ? staticPet.react("pet") : pet?.pet()),
-    toss: () => (staticPet ? staticPet.react("pet") : pet?.toss()),
+    petNow: () => {
+      if (!staticPet) return pet?.pet();
+      staticPet.react("pet");
+      say("pet", true);
+    },
+    toss: () => {
+      if (!staticPet) return pet?.toss();
+      staticPet.react("pet");
+      say("pet", true);
+    },
   });
 
   try {
@@ -287,6 +344,12 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     sim.onEvent((e: OutcomeEvent) => {
       if (e.type === "ate" || e.type === "drank") staticPet?.react("eat");
       staticPet?.tick();
+      if (e.type === "ate") say("EatOk", true);
+      else if (e.type === "drank") say("drank", true);
+      else if (e.type === "wokeUp") say("wokeUp", true);
+      else if (e.type === "recovered") say("recovered", true);
+      else if (e.type === "refused" && e.reason === "stat-full" && (e.action === "feed" || e.action === "drink")) say("Full", true);
+      else syncSpeech(); // fellAsleep / incapacitated / died: quiet now
       if (!settings.notifications) return;
       const name = petName();
       if (e.type === "incapacitated") px.ui.notify({ title: i18n.t("plugin.name"), body: i18n.t("notify.incapacitated", { name }), icon: "res://ic_mana_emoji_face_with_head_bandage" });
@@ -328,6 +391,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
 
   const loop = async () => {
     await ready;
+    say("start");
     let last = Date.now();
     let persistTimer = 0;
     while (!stopped) {
@@ -350,6 +414,10 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
         activity?.update(dt);
         if (pet && pet.isVisible) pet.update(dt);
         staticPet?.tick();
+        if (speech) {
+          speech.tick(dt, sim.snapshot().stats);
+          syncSpeech();
+        }
         persistTimer += dt;
         if (persistTimer >= 30) {
           persistTimer = 0;
@@ -385,6 +453,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     }
     pet?.dispose();
     staticPet?.dispose();
+    bubble?.dispose();
     renderer?.dispose();
     library.clear();
   };
@@ -409,6 +478,12 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       ready,
       get lastDiag() {
         return lastDiag;
+      },
+      get speech() {
+        return speech;
+      },
+      get bubble() {
+        return bubble;
       },
       get frames() {
         return frames;

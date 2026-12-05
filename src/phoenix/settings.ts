@@ -23,6 +23,8 @@ export interface SettingsValues {
   /** CLIENT-003: "static" draws a still pet that Sunbird 9823d96 can show; "animated" needs node ids Sunbird does not expose. */
   readonly renderMode: "static" | "animated";
   readonly placement: "bottom" | "top";
+  /** DIALOGUE-001: local speech bubble next to the static pet (plain text, no chat). */
+  readonly speech: boolean;
 }
 
 export interface SettingsHandlers {
@@ -36,6 +38,7 @@ export interface SettingsHandlers {
   rendererDiagnostic(): void;
   onRenderMode(v: string): void;
   onPlacement(v: string): void;
+  onSpeech(v: boolean): void;
 }
 
 export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, SettingSpec> {
@@ -110,6 +113,7 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       default: "bottom",
       onChange: h.onPlacement,
     },
+    speech: { type: "switch", title: t("settings.speech"), description: t("settings.speech.desc"), default: true, onChange: h.onSpeech },
     rendererDiagnostic: { type: "button", title: t("settings.rendererDiag"), description: t("settings.rendererDiag.desc"), onPress: h.rendererDiagnostic },
   };
 }
