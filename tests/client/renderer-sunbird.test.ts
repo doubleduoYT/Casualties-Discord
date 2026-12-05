@@ -107,6 +107,31 @@ describe("renderer diagnostic (fake host, sunbird mode)", () => {
   });
 });
 
+describe("diagnostic cleanup on unload (codex review, PR #17)", () => {
+  it("stop() removes diagnostic mounts and listeners synchronously, even if pending promises never run again", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    const h = startPlugin(fake.px, createPreviewProvider());
+    await h.debug.ready;
+    fake.settingsButton("rendererDiagnostic");
+    await fake.wake(); // mounts applied; the diagnostic now awaits phoenix.sleep
+    expect(fake.mountedNodes().some((n) => String(n.props.accessibilityId).includes("diag."))).toBe(true);
+    // Unload, then never resolve another sleep: models Sunbird dropping pending promises.
+    h.stop();
+    expect(fake.nodes.size).toBe(0);
+    expect(fake.hasEventHandlers("layout")).toBe(false);
+  });
+
+  it("cancel() is idempotent", async () => {
+    const { startRendererDiagnostic } = await import("../../src/phoenix/diagnostic");
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    const run = startRendererDiagnostic(fake.px, { idPrefix: "cdx.t.", isStopped: () => false });
+    await fake.wake();
+    run.cancel();
+    run.cancel();
+    expect(fake.nodes.size).toBe(0);
+  });
+});
+
 describe("pet renderer under the sunbird model (known bug #13, documents the device symptom)", () => {
   it("mounts the pet but every sprite container stays hidden because ids are never learned", async () => {
     const fake = createFakePhoenix({ mirror: "sunbird" });

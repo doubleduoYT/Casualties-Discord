@@ -17,7 +17,7 @@ import { SimulationHost, type OutcomeEvent } from "../client/sim/simulationHost"
 import { PALETTE_IDS } from "../client/sprites/palettes";
 import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
-import { formatDiag, runRendererDiagnostic, type DiagReport } from "./diagnostic";
+import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
 import type { SimulationProvider } from "./provider";
@@ -53,6 +53,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   /** Unique per load; every node we mount carries it. */
   const idPrefix = `cdx.${Math.floor(Math.random() * 1e9).toString(36)}.`;
   let diagRunning = false;
+  let diagRun: DiagRun | null = null;
   let lastDiag: DiagReport | null = null;
 
   // ---------------------------------------------------------- simulation
@@ -100,13 +101,15 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
         diagRunning = true;
         px.ui.toast(i18n.t("diag.running"));
         const body = library.get({ palette: "slate" }).body;
-        void runRendererDiagnostic(px, {
+        diagRun = startRendererDiagnostic(px, {
           idPrefix,
           atlasUri: body.uri,
           atlasFrame: { width: body.frameWidth, height: body.frameHeight, atlasWidth: body.width, atlasHeight: body.height },
           isStopped: () => stopped,
-        }).then((r) => {
+        });
+        void diagRun.done.then((r) => {
           diagRunning = false;
+          diagRun = null;
           lastDiag = r;
           const summary = formatDiag(r);
           px.log.info("[device-validation] renderer-diag", summary, ...r.errors);
@@ -335,6 +338,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       px.log.warn("final save failed", String(err));
     }
     menus?.closePage();
+    diagRun?.cancel(); // synchronous: pending promises may never run after unload
     for (const r of removers) {
       try {
         r();
