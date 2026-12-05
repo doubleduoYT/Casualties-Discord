@@ -105,5 +105,9 @@
   "settings.placement": "Pet placement",
   "settings.placement.desc": "Where the still pet sits. If you can't see it at the bottom, try the top.",
   "settings.placement.bottom": "Bottom",
-  "settings.placement.top": "Top"
+  "settings.placement.top": "Top",
+  "settings.transformDiag": "Transform diagnostic (20 s)",
+  "settings.transformDiag.desc": "Shows a test panel near the top-left for 20 seconds: rotated bars, a mirrored flag, overlapping squares and a curled chain. Tell us what you saw.",
+  "diag.transform.running": "Transform test (20 s), top-left. Rows: red bars turned over grey ones (30° and 90°?), two flags (is the second mirrored?), squares (which colour is on top in each group?), and a curled chain (connected?).",
+  "diag.transform.result": "Transform test finished: {summary}"
 }

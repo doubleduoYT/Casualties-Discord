@@ -341,3 +341,13 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - a plugin end-to-end case with toasts.
 
 **Not a device test.** This must not go into the DEVICE-001 or CLIENT-003 candidates until it is coordinated.
+
+## 14. LIMB-001 native transform diagnostic (branch `claude/transform-diag`, base develop `e61d2fa`)
+- New settings button **Transform diagnostic (20 s)** (EN/KO). It mounts one static tree of ~30 plain coloured views at the top-left, holds it, then removes it. No per-frame remount, no `ui.update`, no images, no viewport API, original geometry only.
+- What the owner should report (legend in the toast):
+  - R: red bars over grey references at `rotation` 30 and 90, with a yellow corner marker and a white centre dot. This settles degrees vs radians and centre vs corner pivot.
+  - M: an asymmetric flag, plain and with `scaleX: -1`.
+  - L: three overlapping squares, once with zIndex 3/1/2 (expected: red over blue over green) and once in tree order (expected: blue on top).
+  - C: 7 nested segments at +15° each. Do they stay connected, and which way do they curl?
+- Report line `[device-validation] transform-diag root=… mount=ok nodes=30 mountMs=… removed=yes errors=0`. It is exclusive with the renderer diagnostic. Unload calls `cancel()`, which removes the tree synchronously.
+- Tests: `tests/client/transform-diagnostic.test.ts`, 7 cases on the Sunbird-mode fake. Making `cancel()` skip cleanup fails 2 of them. `npm run test:all` → vitest 181/181, core 14/14. Builds: preview 161140 bytes, production 163524 bytes. **Fake host only. The visual answers need the device.**
