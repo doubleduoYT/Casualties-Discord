@@ -11,3 +11,5 @@ The model copies accepted data, allows only finite bounded transforms, limits ba
 The mock allows up to eight resident or pending mounts per owner and one pending acknowledgment per mount. A deterministic host clock expires pending acknowledgments after eight ticks. Expiring creation releases capacity and invalidates its handle. Expiring an update drops the undispatched write and preserves the highest accepted sequence. The next update uses a higher sequence. These are test bounds. Production deadlines and capacity require device evidence.
 
 This model simulates host acceptance and cleanup. Native worker ordering, compositor timing, Android view behavior and rate-limit tuning require independent verification. No production or upstream entry point imports this code.
+
+Dispatch jobs carry the sequence captured when the batch was queued. A job that arrives after its sequence expires cannot apply or acknowledge a replacement batch. Mock deadlines expire undispatched jobs. If native work may already have applied when its acknowledgment is lost, the host must invalidate and resynchronize the subtree before allowing newer writes.

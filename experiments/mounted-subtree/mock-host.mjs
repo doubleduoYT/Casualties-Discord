@@ -97,13 +97,13 @@ export class MockMountedSubtreeHost {
 
     const pending = acknowledgment(this.#tick + acknowledgmentTicks);
     record.sequence = sequence;
-    record.pending = { patches, ...pending };
+    record.pending = { sequence, patches, ...pending };
     return { status: "queued", application: pending.application };
   }
 
-  dispatch(owner, handle) {
+  dispatch(owner, handle, sequence) {
     const record = this.#owned(owner, handle);
-    if (!record || !record.pending) return false;
+    if (!record?.pending || record.pending.sequence !== sequence) return false;
     const { patches, finish } = record.pending;
     record.pending = null;
     for (const [key, delta] of patches) {
