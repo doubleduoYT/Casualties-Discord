@@ -388,3 +388,23 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - Pivot semantics are documented. `cx, cy` and `rotationDeg` form the single transform (rotation about the box centre). `pivotX/Y` is art-alignment metadata only, and a backend must not rotate about it again. Raw `forward()` is pelvis-centred; canonical poses are grounded.
 - `npm run test:all` → vitest 186/186, core 24/24.
 - **Projection bounds** (Codex low finding at `74618a2`). `PRESENT_LIMITS` bounds the inputs: scale ≤ 4096 pt/unit, |origin| ≤ 1e6 pt, |pose x/y| ≤ 1e3 units, |angle| ≤ 1e3 rad, part size and anchors ≤ 10 units. Within these limits every projected field is finite, and out-of-range input throws before any write. The regression test covers Codex's repro (`pxPerUnit = MAX_VALUE` → `cx = Infinity`) and checks that a previously valid result stays unchanged.
+
+## 15. LIMB-RENDER-002 articulated placeholder prototype (branch `claude/articulated-tree`, from develop `4011921`)
+- **Status:** pure and isolated. It is **not** imported by the plugin: it is absent from both bundles (production is 156671 bytes, unchanged by this branch). There is no setting and no mount.
+- `src/client/render/limbArt.ts`:
+  - **Art:** `PLACEHOLDER_LIMB_ART`, original rectangles keyed by semantic `PartId`. 16 base rectangles plus 11 details: ear, eye, nose, chest, tail tip, 2 toes, 2 elbow caps, 2 knee caps.
+  - **`articulatedFrame(items, {facing, pxPerUnit, floorY})`** → a flat paint-ordered `ArtRect[]` plus union bounds.
+    - Paint order follows the facing's layer order, each part followed by its own details.
+    - Details use the part's full transform, including the mirror.
+    - Far parts are shaded.
+    - The union of rotated corners is aligned to the floor.
+  - **`poseNameFor(presentation)`** maps to the named discrete poses `stand`/`rest`/`sleep`.
+- `src/phoenix/articulatedTree.ts`:
+  - **Structure:** one container plus flat sibling views, 28 nodes for the full rig. It uses verified `PROP` names only.
+  - **No `zIndex` or `scaleX`:** facing is baked into the geometry, and paint order is tree order.
+  - **Rotation gate:** `rotation` is emitted only with `rotation: "centre-cw-degrees"`, which may be set only after #27 row R confirms on device. With `"unverified"`, any rotated rectangle throws `UnverifiedRotationError`. So today only `stand`, which has no rotation, builds.
+- **Tests:** `tests/client/articulated-tree.test.ts`, 11 cases, mock/static only.
+  - Rotation checks use the **centre-pivot hypothesis**.
+  - Mutation checks: details ignoring rotation/mirror, no far shade, missing container offset, removed rotation gate, and unrotated bounds each fail a test.
+- **Suite:** `npm run test:all` → vitest 198/198, core 24/24.
+- **Not done (by design):** production integration, a setting, continuous animation, per-step remount, and C:U skins.
