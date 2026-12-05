@@ -4,8 +4,15 @@ const { build } = require("esbuild");
 const { resolve } = require("node:path");
 
 async function main() {
-  const batches = Number(process.argv[2] ?? 12);
-  if (!Number.isSafeInteger(batches) || batches < 1 || batches > 600) throw new Error("Expected 1–600 batches");
+  const [, , argument, duration, ...extra] = process.argv;
+  const timed = argument === "--minutes";
+  const batches = timed ? Infinity : Number(argument ?? 12);
+  const targetMs = timed ? Number(duration) * 60_000 : Infinity;
+  if (extra.length || (timed
+    ? !Number.isFinite(targetMs) || targetMs < 600 || targetMs > 3_600_000
+    : duration !== undefined || !Number.isSafeInteger(batches) || batches < 1 || batches > 600)) {
+    throw new Error("Expected 1–600 batches or --minutes 0.01–60");
+  }
   const bundle = await build({
     stdin: {
       resolveDir: resolve(__dirname, "../.."),
@@ -54,13 +61,23 @@ async function main() {
     const samples = [];
     let totalSteps = 0;
     let elapsedMs = 0;
-    for (let i = 1; i <= batches; i++) {
+    let completed = 0;
+    let nextCheckpointMs = 60_000;
+    const wallStart = performance.now();
+    while (completed < batches) {
       const start = performance.now();
       totalSteps += run("exercise()");
       elapsedMs += performance.now() - start;
-      if (i === 1 || i % 3 === 0 || i === batches) samples.push({ batch: i, ...measure() });
+      completed++;
+      const wallMs = performance.now() - wallStart;
+      const done = completed === batches || wallMs >= targetMs;
+      if (done || (timed ? wallMs >= nextCheckpointMs : completed === 1 || completed % 3 === 0)) {
+        samples.push({ batch: completed, wallMs: +wallMs.toFixed(1), ...measure() });
+        nextCheckpointMs += 60_000;
+      }
+      if (done) break;
     }
-    console.log(JSON.stringify({ baseline, samples, cycles: batches * 10, totalSteps, elapsedMs: +elapsedMs.toFixed(1) }, null, 2));
+    console.log(JSON.stringify({ baseline, samples, cycles: completed * 10, totalSteps, elapsedMs: +elapsedMs.toFixed(1) }, null, 2));
   } finally {
     vm.dispose();
   }
