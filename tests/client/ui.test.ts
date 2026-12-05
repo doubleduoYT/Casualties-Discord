@@ -7,7 +7,7 @@ import { buildView, conditionText, ICONS, itemLabel, meter, type MenuId, type Vi
 
 const ALL: MenuId[] = ["main", "status", "inventory", "feed", "drink", "appearance"];
 /** Every refusal code the core (PR #1) can return. */
-const CORE_REASONS = ["invalid-action", "pet-dead", "revision-limit", "cannot-rest", "cannot-wake", "pet-sleeping", "invalid-item", "out-of-stock", "stat-full", "invalid-save"];
+const CORE_REASONS = ["invalid-action", "pet-dead", "revision-limit", "cannot-rest", "cannot-wake", "pet-sleeping", "invalid-item", "out-of-stock", "stat-full", "invalid-save", "supplies-available"];
 
 function ctx(locale: "en" | "ko", sim = new MockSimulation()) {
   const i18n = new I18n(locale);

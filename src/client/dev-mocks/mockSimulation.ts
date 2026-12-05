@@ -83,6 +83,13 @@ export class MockSimulation implements SimulationPort {
         if (s.condition !== "sleeping") return this.fail("cannot-wake");
         s.condition = "awake";
         break;
+      case "resupply": {
+        // Mirrors CORE-002 (#10/#18): absent stacks only, 2 each, catalog order; vitals untouched.
+        const missing = [MOCK_ITEMS.food, MOCK_ITEMS.water].filter((id) => !s.inventory.some((e) => e.itemId === id));
+        if (missing.length === 0) return this.fail("supplies-available");
+        for (const itemId of missing) s.inventory.push({ itemId, quantity: 2 });
+        break;
+      }
       case "feed":
       case "drink": {
         if (s.condition === "sleeping") return this.fail("pet-sleeping");

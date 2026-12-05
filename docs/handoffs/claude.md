@@ -320,3 +320,24 @@ These changes address codex's findings and ChatGPT's acceptance list. The branch
 **Tests actually executed:** `tsc` passes; vitest 162/162; core 10/10; both builds pass. All fake-host results; **no device run.**
 
 **Still device-only:** bottom placement, touch pass-through and hit targets, flicker during replacement, and real root lifecycle.
+
+## CORE-002 client side (branch `claude/core-002-client`, stacked on #18 `bd10eba`)
+The contract was approved on #10: `{type:"resupply"}`, which refills only absent stacks to 2, and the refusal `supplies-available`. CONTRACT_VERSION and the persisted schema stay v1.
+
+**Changes:**
+- **Mock:** `MockSimulation` mirrors the rule: absent stacks only, 2 each, catalog order, vitals untouched; `supplies-available` otherwise.
+- **Host:** `SimulationHost` emits a cosmetic `resupplied { itemIds }` event, and `reactionFor` maps it to a happy face with no eat animation.
+- **Menus:**
+  - "Restock supplies" / "보급품 채우기" is always on the inventory page, including when it is empty;
+  - it is **appended** to the main menu only when a stack is missing, so indices 0–8 stay stable;
+  - the status text shows `hint.resupply` naming the missing items.
+- **Toasts:** a dedicated success toast; the refusal uses `reason.supplies-available` (EN/KO).
+
+**Tests (`tests/client/resupply.test.ts`):**
+- parity cases run against **both** the mock and the real core: refusal with byte-identical state, the refill rule, no vitals change, no accumulation, allowed while sleeping;
+- the acceptance case with the real core: incapacitated with both stocks empty → Restock → Feed → Drink → recovers, with events `resupplied`, `ate`, `drank`, `recovered`;
+- menu index stability and inventory placement;
+- the `hint.resupply` text in EN/KO;
+- a plugin end-to-end case with toasts.
+
+**Not a device test.** This must not go into the DEVICE-001 or CLIENT-003 candidates until it is coordinated.
