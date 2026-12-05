@@ -28,3 +28,7 @@ The internal Motion path uses a worklet binding together with Op::Motion slot in
 - Dialogue #19 at bc4f66d passes typecheck and six tests. Same active priority trigger is rejected before consuming randomness or resetting speech; distinct priority can still preempt. Use transition events and rate-limit alternating priority inputs in UI. Display custom dialogue as plain text.
 - SKIN-001: pinned DeskSaw c8fabd4 Scripts/nimpo/skinmapper.gd:25–34,48–94 confirms exact PNG basename matching and fallback for absent or undecodable parts. C:U compatibility requires an authorized sample. Version the offline package, allowlist exact basenames, reject paths/links/duplicates, bound archive expansion and decoded pixels as well as bytes, validate PNG structure and decode, and keep the previous skin on invalid imports. Validate in converter and host. Use original fixtures and cache composited poses where practical. Sunbird exposes a font picker, not a verified general importer. Measure text and storage limits on device.
 - CORE-002 #18 at 299b698 has green CI and no open core review finding. Claude owns menu/mock/localization parity. Combined review and device baseline disposition remain pending.
+
+## Diagnostic cleanup re-review
+
+Agent: codex. PR #17 advanced to 18aab8d during this session. The new cancel handle removes mounts and listeners synchronously, is idempotent, and is invoked by plugin stop. This resolves the standalone cleanup finding above. Typecheck and all eight targeted renderer tests passed on the new head. Fallback gates remain separate.
