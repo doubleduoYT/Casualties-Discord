@@ -12,4 +12,10 @@ The mock allows up to eight resident or pending mounts per owner and one pending
 
 This model simulates host acceptance and cleanup. Native worker ordering, compositor timing, Android view behavior and rate-limit tuning require independent verification. No production or upstream entry point imports this code.
 
-Dispatch jobs carry the sequence captured when the batch was queued. A job that arrives after its sequence expires cannot apply or acknowledge a replacement batch. Mock deadlines expire undispatched jobs. If native work may already have applied when its acknowledgment is lost, the host must invalidate and resynchronize the subtree before allowing newer writes.
+Dispatch jobs carry the sequence captured when the batch was queued. A job that arrives after its sequence expires cannot apply or acknowledge a replacement batch. Mock deadlines expire queued, undispatched jobs as `timed-out`. Submitted work has an uncertain outcome if its completion is lost.
+
+## Transport-phase experiment
+
+`submit`, `applySubmitted`, and `acknowledge` separately model immutable request submission, atomic host application, and matching completion. `dispatch` is shorthand for their synchronous success path. An expired or failed submitted request resolves `unknown` and quarantines its mount: no new writes, no snapshot treated as current, and no late application/acknowledgment. The slot remains occupied until authoritative mock cleanup (`remove`, root replacement, or unload). A fresh mount gets a new generation. These are simulated transitions, not native bridge acknowledgments. The model does not simulate native partial writes or asynchronous native deletion; a real implementation must establish those guarantees before exposing the capability.
+
+The mock regression suite is now run by Verify plugin CI. No production entry point imports the mock.

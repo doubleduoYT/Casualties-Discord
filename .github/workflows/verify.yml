@@ -22,6 +22,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:all
+      - name: Verify isolated mounted-subtree lifecycle model
+        run: node --test experiments/mounted-subtree/mock-host.test.mjs
       - run: npm run build:plugin
       - run: npm run build:production
       - name: Package device-test candidates

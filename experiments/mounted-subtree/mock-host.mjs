@@ -54,7 +54,7 @@ export class MockMountedSubtreeHost {
     const handle = Object.freeze({ generation: ++this.#generation });
     const creation = acknowledgment(this.#tick + acknowledgmentTicks);
     this.#mounts.set(handle, {
-      owner, root: this.#root, sequence: 0, pending: null, creation,
+      owner, root: this.#root, sequence: 0, pending: null, creation, quarantined: false,
       transforms: new Map(Array.from(unique, key => [key, {}])),
     });
     return { status: "queued", handle, application: creation.application };
@@ -79,15 +79,19 @@ export class MockMountedSubtreeHost {
         this.#close(record, "timed-out");
         this.#mounts.delete(handle);
       } else if (record.pending && record.pending.deadline <= this.#tick) {
-        record.pending.finish("timed-out");
-        record.pending = null;
+        if (record.pending.phase === "queued") {
+          record.pending.finish("timed-out");
+          record.pending = null;
+        } else {
+          this.#quarantine(record);
+        }
       }
     }
   }
 
   enqueue(owner, handle, batch) {
     const record = this.#owned(owner, handle);
-    if (!record) return { status: "closed" };
+    if (!record || record.quarantined) return { status: "closed" };
     if (!batch || batch.generation !== handle.generation || record.root !== this.#root) return { status: "stale" };
     const { sequence, transforms } = batch;
     if (!Number.isSafeInteger(sequence) || sequence <= record.sequence) return { status: "invalid" };
@@ -97,25 +101,71 @@ export class MockMountedSubtreeHost {
 
     const pending = acknowledgment(this.#tick + acknowledgmentTicks);
     record.sequence = sequence;
-    record.pending = { sequence, patches, ...pending };
+    record.pending = { sequence, patches, phase: "queued", ...pending };
     return { status: "queued", application: pending.application };
   }
 
+  // Separate transport submission, modeled native application and acknowledgment.
+  // The convenience dispatch is the synchronous success path used by older tests.
   dispatch(owner, handle, sequence) {
-    const record = this.#owned(owner, handle);
-    if (!record?.pending || record.pending.sequence !== sequence) return false;
-    const { patches, finish } = record.pending;
-    record.pending = null;
-    for (const [key, delta] of patches) {
+    return this.submit(owner, handle, sequence)
+      && this.applySubmitted(owner, handle, sequence)
+      && this.acknowledge(owner, handle, sequence);
+  }
+
+  submit(owner, handle, sequence) {
+    const record = this.#matching(owner, handle, sequence, "queued");
+    if (!record) return false;
+    record.pending.phase = "submitted";
+    return true;
+  }
+
+  applySubmitted(owner, handle, sequence) {
+    const record = this.#matching(owner, handle, sequence, "submitted");
+    if (!record) return false;
+    // One synchronous modeled host transaction; no compositor claim.
+    for (const [key, delta] of record.pending.patches) {
       record.transforms.set(key, { ...record.transforms.get(key), ...delta });
     }
+    record.pending.phase = "applied-awaiting-ack";
+    return true;
+  }
+
+  acknowledge(owner, handle, sequence) {
+    const record = this.#matching(owner, handle, sequence, "applied-awaiting-ack");
+    if (!record) return false;
+    const { finish } = record.pending;
+    record.pending = null;
     finish("applied");
     return true;
   }
 
+  // Transport failure after submission is ambiguous: no retry or rollback.
+  failSubmitted(owner, handle, sequence) {
+    const record = this.#owned(owner, handle);
+    if (!record || record.quarantined || record.pending?.sequence !== sequence
+      || record.pending.phase === "queued") return false;
+    this.#quarantine(record);
+    return true;
+  }
+
+  #matching(owner, handle, sequence, phase) {
+    const record = this.#owned(owner, handle);
+    return record && !record.quarantined && record.pending?.sequence === sequence
+      && record.pending.phase === phase ? record : null;
+  }
+
+  #quarantine(record) {
+    record.quarantined = true;
+    record.pending.finish("unknown");
+    record.pending = null;
+    // Retain the slot and modeled native contents until explicit cleanup.
+    // The mock's remove/root loss/unload are authoritative synchronous cleanup.
+  }
+
   snapshot(owner, handle) {
     const record = this.#owned(owner, handle);
-    return record && !record.creation ? new Map(Array.from(record.transforms, ([key, props]) => [key, { ...props }])) : null;
+    return record && !record.creation && !record.quarantined ? new Map(Array.from(record.transforms, ([key, props]) => [key, { ...props }])) : null;
   }
 
   remove(owner, handle) {
