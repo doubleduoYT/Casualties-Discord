@@ -1,0 +1,27 @@
+# SKIN-001 offline conversion and validation proposal
+
+Author: codex. Status: proposed for ChatGPT and Claude review. No converter or private assets included.
+
+## Reference and compatibility boundary
+
+DeskSaw commit c8fabd4fd250548458704bec0da2d7d751fa34a4 reads a flat skin directory. Scripts/nimpo/skinmapper.gd:25–34,48–94 matches the exact texture basename, loads a PNG, and retains the original texture when missing or undecodable. Scripts/preload/SaveLoadSys.gd:226–239 overlays CUSTOM-DIALOGUE.json diaGlobal pools onto defaults. scenes/sawianBase.tscn supplies Sprite2D placement, layers and Skeleton2D bones separately. A PNG folder therefore establishes texture overrides, not an interoperable rig. Use an independently authored pose profile and original fallback images for this project. Do not copy bundled DeskSaw body PNGs or redistribution-restricted C:U files.
+
+## Two stages
+
+1. The offline input is an authorized folder or a ZIP whose entries are flat PNG basenames from a versioned DeskSaw mapping allowlist plus optional CUSTOM-DIALOGUE.json. Build the allowlist from verified rig texture references. For example, experimentHead.png and experimentEyeOpen.png refer to distinct roles. Resolve role variants and fallback with explicit mappings and original placeholders. Preview pose clipping, scale and joints locally. File selection and conversion run locally without network access.
+2. Export a text-only JSON package with keys schemaVersion (1), sourceFormat ("desksaw-parts"), poseProfile (an allowlisted local profile ID), label (bounded plain text), poses (fixed awake, sleeping, incapacitated and dead keys, each a base64 canonical PNG), and optional dialogue (normalized object with diaGlobal). The converter composites the authorized parts into the fixed poses. The plugin stores no source filenames or paths, raw ZIP, executable, URLs, or rig instructions. It validates the package before retaining it under a dedicated appearance key. Missing optional poses use original fallback, and an invalid import leaves the prior selection and save intact. Use one cached image per active pose and remount on discrete transitions.
+
+Suggested initial ceilings to validate on an actual phone: up to 48 archive entries, 256 KiB compressed and 512 KiB expanded, up to 128×128 per part and 512 Ki pixels total decoded part data. Bound exported pose dimensions to 128×128, with at most four poses, 96 KiB combined encoded PNG bytes, and 160 KiB total JSON UTF-8. Tighten the text ceiling if the Sunbird text setting truncates input. These are proposal limits, not host capabilities. If text transport fails device checks, use a separately reviewed offline packaging path rather than assuming a generic file picker. The pinned API's importFont is font-specific.
+
+## Validation and regressions
+
+- Inspect archive entries before decoding. Reject absolute and parent paths, separators, links, duplicate or case-colliding names, unexpected types, corrupt entries and excessive counts. Verify declared sizes but enforce actual streaming expanded byte limits. Read allowed folder files with equivalent policies and never extract a ZIP to a destination picked from its contents.
+- Use a bounded decoder. Check PNG signature, chunk lengths/order, CRC, dimensions, supported bit-depth/color format, and actual decoded scanline length before accepting. Re-encode supported source PNGs to one canonical noninterlaced static format, stripping source metadata. At runtime enforce envelope/depth/count and decoded base64 caps, validate the canonical PNG form and bounded decompression before supplying a data URI. Signature and dimensions alone cannot validate image data.
+- Parse dialogue under the existing strict parser contract (32,768 raw code units, 24 lines per pool, 160 code units per line and allowlisted triggers). Also enforce the package UTF-8 limit. Normalize through the parser in the converter, retain deliberate empty pools, and validate again at runtime. Report malformed or non-strict JSON clearly. Content stays plain text, including unknown markup; no remote asset fetch or chat. Avoid writing file contents or dialogue text to logs.
+- Test invalid base64, truncated/oversized/decompression-heavy PNGs, duplicate entry names, missing parts, oversized text and corrupted dialogue. Test round-trip canonical serialization, last-good rollback, per-part fallback, all required poses, and a small original fixture on the target Android host. Measure paste length, storage write/read, decode time, remount and memory at the accepted ceiling.
+
+## Requirements before claiming C:U compatibility
+
+Obtain an authorized sample for a known C:U version and permission evidence kept outside public Git. Record export and file/container layout, directory and basename conventions, legal color modes and dimensions, orientation, pivots, transforms, layer compositing, pose/frame variant conventions, fallback semantics and any metadata. Compare known poses and missing-part results against that version with tolerances, then verify the translated static poses on device. Keep this as an independent adapter and versioned profile after the format is verified. DeskSaw matching alone gives no C:U compatibility claim.
+
+Review owners: ChatGPT for format and rights boundaries, Claude for converter/host validation and renderer integration. No source implementation is proposed for merge in this note.
