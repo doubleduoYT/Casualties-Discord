@@ -15,7 +15,7 @@ import { VERIFIED_PROP_NAMES } from "../../src/phoenix/renderer";
 const root = resolve(__dirname, "../..");
 
 
-const FAKE_PHOENIX = (allowed: string[], seed: Record<string, string> = {}) => `
+const FAKE_PHOENIX = (allowed: string[], seed: Record<string, string> = {}, settingsOverride: Record<string, unknown> = {}) => `
 (function () {
   var ALLOWED = new Set(${JSON.stringify(allowed)});
   var nodes = new Map(); var nextId = 1; var nextMount = 1;
@@ -24,14 +24,21 @@ const FAKE_PHOENIX = (allowed: string[], seed: Record<string, string> = {}) => `
   function check(p) { for (var k in (p || {})) if (!ALLOWED.has(k)) throw new TypeError("unknown Phoenix prop " + k); }
   function mountTree(parent, n, m, out) {
     check(n.props); var id = nextId++;
-    nodes.set(id, { id: id, props: Object.assign({}, n.props || {}), m: m }); out.push(id);
+    nodes.set(id, { id: id, props: Object.assign({}, n.props || {}), m: m, onPress: n.onPress }); out.push(id);
     (n.children || []).forEach(function (c) { mountTree(id, c, m, out); });
   }
   var sig = function (n) { return { name: n }; };
   globalThis.__stats = stats;
   globalThis.__saved = function (k) { return store[k] === undefined ? null : JSON.parse(store[k]); };
+  // Taps a mounted node through its MountNode.onPress (Sunbird Handler::Mounted). Returns how many ran.
+  globalThis.__press = function (aidPrefix) {
+    var hits = 0;
+    nodes.forEach(function (n) { var aid = n.props.accessibilityId; if (n.onPress && aid && aid.indexOf(aidPrefix) === 0) { hits++; n.onPress(); } });
+    return hits;
+  };
   globalThis.__store = function () { return JSON.stringify(store); };
   globalThis.__chooseCalls = 0;
+  globalThis.__nodesProps = function () { var r = []; nodes.forEach(function (n) { r.push(n.props); }); return r; };
   globalThis.__nodes = function () { return nodes.size; };
   globalThis.__pendingSleeps = function () { return sleeps.length; };
   globalThis.__wake = function () { var s = sleeps.splice(0); s.forEach(function (r) { r(); }); };
@@ -63,6 +70,7 @@ const FAKE_PHOENIX = (allowed: string[], seed: Record<string, string> = {}) => `
           watchers.forEach(function (w) { if (aid && aid.indexOf(w.p) === 0) w.cb({ id: id, accessibilityId: aid }); }); });
         return function () { nodes.forEach(function (n, id) { if (n.m === m) nodes.delete(id); }); };
       },
+      root: function () { return 1; },
       update: function (id, props) { check(props); var n = nodes.get(id); if (!n) throw new Error("no node " + id); Object.assign(n.props, props); stats.updates++; },
       find: function (q) { var r = []; nodes.forEach(function (n) { var a = n.props.accessibilityId; if (a && a.indexOf(q.prefix || q.exact || q) === 0) r.push(n.id); }); return r; },
       onNode: function (q, cb) { var w = { p: q.prefix, cb: cb }; watchers.push(w); return function () { watchers.splice(watchers.indexOf(w), 1); }; },
@@ -74,7 +82,8 @@ const FAKE_PHOENIX = (allowed: string[], seed: Record<string, string> = {}) => `
     storage: { get: function (k) { return store[k] === undefined ? undefined : JSON.parse(store[k]); },
                set: function (k, v) { stats.disk++; store[k] = JSON.stringify(v); },
                delete: function (k) { delete store[k]; }, keys: function () { return Object.keys(store); } },
-    settings: { define: function (s) { var v = {}; for (var k in s) if ("default" in s[k]) v[k] = s[k].default; return v; } },
+    settings: { define: function (s) { var v = {}; for (var k in s) if ("default" in s[k]) v[k] = s[k].default;
+      var o = ${JSON.stringify(settingsOverride)}; for (var k2 in o) if (k2 in s) v[k2] = o[k2]; return v; } },
     onUnload: function (cb) { unloads.push(cb); },
     sleep: function (ms) { return new Promise(function (r) { sleeps.push(r); }); },
   };
@@ -89,7 +98,7 @@ beforeAll(() => {
 });
 
 /** One plugin session in a fresh QuickJS VM. */
-async function openSession(bundlePath: string, seed: Record<string, string> = {}) {
+async function openSession(bundlePath: string, seed: Record<string, string> = {}, settings: Record<string, unknown> = {}) {
   const QuickJS = await getQuickJS();
   const vm = QuickJS.newContext();
   const run = (code: string) => {
@@ -120,7 +129,7 @@ async function openSession(bundlePath: string, seed: Record<string, string> = {}
       pump();
     }
   };
-  run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES], seed));
+  run(FAKE_PHOENIX([...VERIFIED_PROP_NAMES], seed, settings));
   // Match Sunbird's loader (pinned crates/runtime/src/js/mod.rs compile()):
   // Function("phoenix", source)(api). No global `phoenix` is left behind.
   run(`(function(api) { delete globalThis.phoenix; new Function("phoenix", ${JSON.stringify(readFileSync(bundlePath, "utf8"))})(api); })(globalThis.phoenix)`);
@@ -145,8 +154,8 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     else expect(src).not.toMatch(/@description \[PREVIEW/);
   });
 
-  it("starts, animates on phoenix.sleep, survives a tap, and cleans up on unload", async () => {
-    const { vm, run, pump } = await openSession(bundlePath);
+  it("[animated mode] starts, animates on phoenix.sleep, survives a tap, and cleans up on unload", async () => {
+    const { vm, run, pump } = await openSession(bundlePath, {}, { renderMode: "animated" });
     try {
       expect(run("__stats.errors")).toEqual([]);
       expect(run("__stats.mounts")).toBeGreaterThan(0);
@@ -190,6 +199,28 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     }
   }, 30_000);
 
+  it("[static mode, default] mounts one visible still pet, never calls ui.update, taps via onPress, cleans up", async () => {
+    const { vm, run, pump, frames } = await openSession(bundlePath);
+    try {
+      frames(40);
+      expect(run("__stats.errors")).toEqual([]);
+      expect(run("__stats.mounts")).toBe(1); // nothing changed, so exactly one mount
+      expect(run("__nodes()")).toBe(5); // container + body clip + body image + face clip + face image
+      expect(run("__stats.updates")).toBe(0); // no node ids are ever needed
+      const hidden = run(`(function(){var h=0; __nodesProps().forEach(function(p){ if (p.hidden === true) h++; }); return h;})()`);
+      expect(hidden).toBe(0);
+      expect(run("__chooseCalls")).toBe(0);
+      expect(run(`__press("cdx.")`)).toBe(1);
+      pump();
+      expect(run("__chooseCalls")).toBe(1);
+      run("__unload()");
+      pump();
+      expect(run("__nodes()")).toBe(0);
+    } finally {
+      vm.dispose();
+    }
+  }, 30_000);
+
   it("menu action goes through the bundled simulation, is saved on unload, and restores in a new VM", async () => {
     const simKey = target === "production" ? "sim.v1" : "preview.sim.v1";
     const otherKey = target === "production" ? "preview.sim.v1" : "sim.v1";
@@ -199,7 +230,7 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     try {
       a.frames(5);
       a.run(`__pick = ${MAIN_REST_OR_WAKE}`);
-      expect(a.run(`__emit("longPress", "cdx.", {})`)).toBeGreaterThan(0);
+      expect(a.run(`__press("cdx.")`)).toBe(1); // static pet: a tap opens the main menu
       a.pump();
       expect(a.run("__chooseCalls")).toBeGreaterThan(0);
       a.frames(2);

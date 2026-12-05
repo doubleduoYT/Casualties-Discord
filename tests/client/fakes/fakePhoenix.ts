@@ -21,6 +21,8 @@ export interface FakeNode {
   props: Record<string, unknown>;
   parent: number | "root";
   mountId: number;
+  /** MountNode.onPress: Sunbird runs it through Handler::Mounted, no id needed. */
+  onPress?: () => void;
 }
 
 export interface FakeOptions {
@@ -32,6 +34,8 @@ export interface FakeOptions {
   mirror?: "ideal" | "sunbird";
   /** ui.root() result in "sunbird" mode; null = root not drawn yet. */
   rootReady?: boolean;
+  /** Overrides for settings.define defaults (the user's stored values). */
+  settings?: Record<string, unknown>;
 }
 
 export function createFakePhoenix(opts: FakeOptions = {}) {
@@ -81,7 +85,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
   const mountTree = (parent: number | "root", n: MountNode, mountId: number, created: number[]) => {
     checkProps(n.props);
     const id = nextId++;
-    nodes.set(id, { id, kind: n.kind ?? "view", props: { ...(n.props ?? {}) }, parent, mountId });
+    nodes.set(id, { id, kind: n.kind ?? "view", props: { ...(n.props ?? {}) }, parent, mountId, onPress: n.onPress });
     created.push(id);
     for (const c of n.children ?? []) mountTree(id, c, mountId, created);
   };
@@ -204,6 +208,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
         settingsSchemas.push(schema);
         const values: Record<string, unknown> = {};
         for (const [k, s] of Object.entries(schema)) if ("default" in s) values[k] = s.default;
+        for (const [k, v] of Object.entries(opts.settings ?? {})) if (k in schema) values[k] = v;
         return values;
       },
     },
@@ -267,6 +272,12 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
       return [...nodes.values()].filter((n) => n.props.accessibilityLabel === label);
     },
     flushMounts,
+    /** Simulates the user tapping a mounted node that has an onPress callback. */
+    pressMounted(id: number) {
+      const n = nodes.get(id);
+      if (!n?.onPress) throw new Error(`node ${id} has no onPress`);
+      n.onPress();
+    },
     hostLog,
     setRootReady(v: boolean) {
       rootReady = v;

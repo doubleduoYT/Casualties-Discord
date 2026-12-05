@@ -11,8 +11,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const MAIN = { status: 0, inventory: 1, feed: 2, drink: 3, restOrWake: 4 } as const;
 
 describe("plugin entry (fake Sunbird host, not a device)", () => {
-  it("starts, draws the pet, runs frames, opens menus, and unloads cleanly", async () => {
-    const fake = createFakePhoenix();
+  it("[animated mode] starts, draws the pet, runs frames, opens menus, and unloads cleanly", async () => {
+    const fake = createFakePhoenix({ settings: { renderMode: "animated" } });
     const h = startPlugin(fake.px, createPreviewProvider());
     expect(await h.debug.ready).toEqual({ kind: "fresh" });
     expect(h.debug.pet).not.toBeNull();
@@ -38,8 +38,8 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     expect(h.debug.frames).toBe(frames);
   });
 
-  it("dispatches through the core and restores the saved state on the next load", async () => {
-    const fake = createFakePhoenix();
+  it("[animated mode] dispatches through the core and restores the saved state on the next load", async () => {
+    const fake = createFakePhoenix({ settings: { renderMode: "animated" } });
     const h = startPlugin(fake.px, createPreviewProvider());
     await h.debug.ready;
     fake.chooseQueue.push(MAIN.restOrWake);
@@ -49,7 +49,7 @@ describe("plugin entry (fake Sunbird host, not a device)", () => {
     h.stop();
     await tick();
 
-    const again = createFakePhoenix();
+    const again = createFakePhoenix({ settings: { renderMode: "animated" } });
     for (const [k, v] of fake.store) again.px.storage.set(k, v);
     const h2 = startPlugin(again.px, createPreviewProvider());
     expect((await h2.debug.ready).kind).toBe("restored");
