@@ -365,3 +365,19 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - a TS 5.9 `Float32Array` default-parameter typing error when the module is typechecked;
   - stand pose height ≈0.84 body units;
   - conventions to confirm.
+
+### 13a. Synced with #25 `b3bb9ea` (approved side view)
+- Verified against the real rig:
+  - side-view projection: paired limbs share x at stand, toes point along the facing, the tail trails behind;
+  - near/far layer order for both facings;
+  - both wrists (16 parts, 15 joints; a wrist bend moves only its hand);
+  - grounding: every canonical pose's lowest painted point is on the floor line within 0.5 pt, for both facings;
+  - height: standing height is exactly 1 unit, i.e. `pxPerUnit` points;
+  - pivots on joints and centre-based rotation (all 15 joints connected ≤0.5 pt);
+  - draw-item reuse.
+- Allocation:
+  - `layerOrder()` returns cached frozen tables, and `layerOf()` uses a precomputed map;
+  - `presentPose(…, out)` allocates nothing when given its previous result;
+  - `lowestPoint()` is allocation-free;
+  - `screenPointOf()` allocates its tuple, so it is for tests and one-off queries only.
+- Results: `npm run test:all` → vitest 186/186, core 24/24; builds OK. Pure tests only; nothing is wired into a renderer.

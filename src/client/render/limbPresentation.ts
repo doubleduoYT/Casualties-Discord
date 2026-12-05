@@ -7,10 +7,14 @@
  * place that flips Y, scales to points, mirrors for facing and orders layers;
  * the model itself has no facing (design note on issue #23).
  *
- * Conventions assumed from PR #25 (to be confirmed there):
+ * Conventions confirmed by PR #25 at b3bb9ea (approved side view):
+ *  - neutral faces +X, +Y up, positive angles counterclockwise;
  *  - a part's [x, y] is the centre of its box; local +Y runs along `length`
  *    (box height), local X along `width` (box width);
- *  - `joint.childAnchor` is the joint point in the part's own frame.
+ *  - `parentAnchor`/`childAnchor` are the joint relative to the parent/child
+ *    box centre, in that part's local axes;
+ *  - canonical poses are grounded: the model origin is the floor point and a
+ *    standing pet is exactly 1 unit tall, so `pxPerUnit` is its height in points.
  * Screen: Y down, rotation in degrees clockwise about the box centre (the
  * Android View default pivot; device-unverified for mounted Sunbird views).
  *

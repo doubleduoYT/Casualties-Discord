@@ -54,17 +54,49 @@ describe("limb presentation adapter (pure)", () => {
     }
   });
 
-  it("flips Y and scales: the head is above the pelvis, sizes are in points", () => {
+  it("flips Y and scales: origin is the floor point, the head is above the pelvis, sizes are in points", () => {
     const model = new KinematicModel();
-    const items = byId(presentPose(model.rig, model.pose("stand"), { facing: "right", pxPerUnit: S, ...O }));
+    const pose = model.pose("stand");
+    const items = byId(presentPose(model.rig, pose, { facing: "right", pxPerUnit: S, ...O }));
     const pelvis = items.get("lowerTorso")!;
-    expect(pelvis.cx).toBe(O.originX);
-    expect(pelvis.cy).toBe(O.originY);
+    const pelvisY = pose[model.rig.parts.findIndex((p) => p.id === "lowerTorso") * 3 + 1];
+    expect(pelvisY).toBeGreaterThan(0); // b3bb9ea: grounded presets, model origin on the floor
+    expect(pelvis.cx).toBeCloseTo(O.originX, 4);
+    expect(pelvis.cy).toBeCloseTo(O.originY - pelvisY * S, 3);
     expect(items.get("head")!.cy).toBeLessThan(pelvis.cy);
     expect(items.get("leftFoot")!.cy).toBeGreaterThan(pelvis.cy);
     const head = anatomicalRig.parts.find((p) => p.id === "head")!;
     expect(items.get("head")!.h).toBeCloseTo(head.length * S, 4);
     expect(items.get("head")!.w).toBeCloseTo(head.width * S, 4);
+  });
+
+  it("side view: paired limbs share x at stand; toes point and the tail trails along the facing", () => {
+    const model = new KinematicModel();
+    for (const facing of FACINGS) {
+      const it = byId(presentPose(model.rig, model.pose("stand"), { facing, pxPerUnit: S, ...O }));
+      for (const seg of ["UpperArm", "Forearm", "Hand", "Thigh", "Shin", "Foot"]) {
+        expect(it.get(`left${seg}` as PartId)!.cx).toBeCloseTo(it.get(`right${seg}` as PartId)!.cx, 3);
+      }
+      const dir = facing === "right" ? 1 : -1;
+      const pelvis = it.get("lowerTorso")!.cx;
+      expect(dir * (it.get("leftFoot")!.cx - it.get("leftShin")!.cx)).toBeGreaterThan(0); // toes forward
+      expect(dir * (it.get("tail")!.cx - pelvis)).toBeLessThan(0); // tail behind
+    }
+  });
+
+  it("has both wrists: hands are independent parts jointed to their forearms", () => {
+    const joints = anatomicalRig.parts.filter((p) => p.joint);
+    expect(anatomicalRig.parts).toHaveLength(16);
+    expect(joints).toHaveLength(15);
+    for (const side of ["left", "right"]) {
+      expect(anatomicalRig.parts.find((p) => p.id === `${side}Hand`)!.joint!.parent).toBe(`${side}Forearm`);
+    }
+    const model = new KinematicModel();
+    const bent = byId(presentPose(model.rig, model.forward({ leftHand: 0.5 }), { facing: "right", pxPerUnit: S, ...O }));
+    const rest = byId(presentPose(model.rig, model.forward({}), { facing: "right", pxPerUnit: S, ...O }));
+    expect(bent.get("leftHand")!.rotationDeg).not.toBeCloseTo(rest.get("leftHand")!.rotationDeg, 1);
+    expect(bent.get("leftForearm")!.rotationDeg).toBeCloseTo(rest.get("leftForearm")!.rotationDeg, 6); // wrist only
+    expect(bent.get("rightHand")!.rotationDeg).toBeCloseTo(rest.get("rightHand")!.rotationDeg, 6);
   });
 
   it("mirrors facing left around the origin and reverses rotation", () => {
@@ -131,13 +163,17 @@ describe("limb presentation adapter (pure)", () => {
     expect(() => presentPose(model.rig, model.pose("stand"), { facing: "right", pxPerUnit: 0, ...O })).toThrow(RangeError);
   });
 
-  it("finds the lowest painted point so a pose can stand on the floor line", () => {
+  it("grounds every canonical pose on the floor line and normalises standing height to 1 unit", () => {
     const model = new KinematicModel();
     for (const name of POSES) {
-      const items = presentPose(model.rig, model.pose(name), { facing: "right", pxPerUnit: S, originX: 0, originY: 0 });
-      const low = lowestPoint(items, S);
-      expect(Number.isFinite(low)).toBe(true);
-      expect(low).toBeGreaterThan(0); // below the pelvis origin
+      for (const facing of FACINGS) {
+        const items = presentPose(model.rig, model.pose(name), { facing, pxPerUnit: S, ...O });
+        expect(Math.abs(lowestPoint(items, S) - O.originY), `${name}/${facing}`).toBeLessThanOrEqual(0.5);
+      }
     }
+    // Highest painted point at stand: exactly one body height (S points) above the floor.
+    const items = presentPose(model.rig, model.pose("stand"), { facing: "right", pxPerUnit: S, ...O });
+    const top = Math.min(...items.map((it) => it.cy - it.h / 2)); // stand: no rotation
+    expect(O.originY - top).toBeCloseTo(S, 1);
   });
 });
