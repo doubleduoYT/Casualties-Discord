@@ -242,7 +242,7 @@ test("lost completion after submission or application quarantines until authorit
     host.advanceClock(8);
     assert.equal(await request.application, "unknown");
     assert.equal(host.snapshot(owner, handle), null);
-    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "closed");
+    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "quarantined");
     assert.equal(host.applySubmitted(owner, handle, 1), false);
     assert.equal(host.acknowledge(owner, handle, 1), false);
     const others = Array.from({ length: 7 }, () => host.mount(owner, ["hand"]));
@@ -309,4 +309,29 @@ test("missing or malformed dispatch identity is rejected without throwing", asyn
   assert.equal(host.dispatch(owner, handle, undefined), false);
   assert.equal(host.dispatch(owner, handle, 1), true);
   assert.equal(await request.application, "applied");
+});
+
+
+test("quarantine is owner-visible until cleanup and repeated cleanup restores capacity", async () => {
+  const { host, owner, handle: initial } = setup();
+  const foreign = host.connect();
+  host.remove(owner, initial);
+  for (let i = 0; i < 32; i++) {
+    const handle = host.mount(owner, ["hand"]);
+    assert.ok(handle);
+    const request = host.enqueue(owner, handle, batch(handle, 1));
+    assert.equal(host.submit(owner, handle, 1), true);
+    if (i % 2) assert.equal(host.applySubmitted(owner, handle, 1), true);
+    host.advanceClock(8);
+    assert.equal(await request.application, "unknown");
+    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "quarantined");
+    assert.equal(host.enqueue(foreign, handle, batch(handle, 2)).status, "closed");
+    assert.equal(host.snapshot(owner, handle), null);
+    host.remove(owner, handle);
+    host.remove(owner, handle);
+    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "closed");
+  }
+  const all = Array.from({ length: 8 }, () => host.mount(owner, ["hand"]));
+  assert.ok(all.every(Boolean));
+  assert.equal(host.mount(owner, ["hand"]), null);
 });
