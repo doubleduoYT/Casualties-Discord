@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Casualties: Discord · Physics Playground</title>
+<style>
+:root { color-scheme:dark; font:16px system-ui,sans-serif; background:#10161b; color:#eff5f2; }
+* { box-sizing:border-box; }
+body { margin:0; }
+main { max-width:1160px; margin:auto; padding:clamp(14px,3vw,42px); }
+h1 { margin:0 0 6px; letter-spacing:-.045em; font-size:clamp(28px,5vw,54px); }
+p { color:#aabbb7; margin:0 0 18px; }
+.workspace { display:grid; grid-template-columns:minmax(0,1fr) 265px; gap:16px; }
+.stage, aside { background:#172128; border:1px solid #35454c; border-radius:14px; overflow:hidden; }
+canvas { display:block; width:100%; height:clamp(240px,55vw,495px); touch-action:none; cursor:grab; }
+canvas:active { cursor:grabbing; }
+aside, .stats { padding:14px; }
+fieldset { border:0; margin:0 0 12px; padding:0; }
+legend { color:#aabbb7; font-size:.82rem; padding:0; margin-bottom:6px; }
+.actions { display:flex; flex-wrap:wrap; gap:6px; }
+button { font:inherit; color:inherit; background:#25343c; border:1px solid #52636b; padding:8px 10px; border-radius:8px; min-height:42px; }
+button:hover, button[aria-pressed="true"] { border-color:#9be6bc; }
+button:focus-visible, input:focus-visible { outline:2px solid #d0fce0; outline-offset:2px; }
+button:disabled { opacity:.5; }
+.primary { background:#9be6bc; color:#0e2520; border-color:#9be6bc; font-weight:700; }
+.slider { display:grid; grid-template-columns:1fr auto; align-items:center; margin:10px 0; }
+.slider input { width:100%; grid-column:1 / -1; accent-color:#9be6bc; min-height:28px; }
+output, dd { font-variant-numeric:tabular-nums; }
+.toggle { display:block; margin:8px 0; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(122px,1fr)); gap:10px 16px; border-top:1px solid #35454c; margin:0; }
+dt { color:#aabbb7; font-size:.8rem; }
+dd { margin:3px 0 0; font-weight:600; }
+@media(max-width:760px) { .workspace { grid-template-columns:1fr; } }
+</style>
+</head>
+<body><main>
+<h1>Physics playground</h1>
+<p>Drag the character and release to throw. Launch uses the velocity controls below.</p>
+<div class="workspace">
+<section class="stage" aria-label="Physics stage">
+<canvas id="stage" aria-label="Procedural articulated character"></canvas>
+<dl class="stats">
+<div><dt>Mode</dt><dd id="mode"></dd></div>
+<div><dt>Settlement</dt><dd id="settlement"></dd></div>
+<div><dt>Solver / frame</dt><dd id="timing"></dd></div>
+<div><dt>Anchor residual</dt><dd id="anchor"></dd></div>
+<div><dt>Angle residual</dt><dd id="angle"></dd></div>
+<div><dt>Numerical resets</dt><dd id="resets"></dd></div>
+<div><dt>Dropped steps</dt><dd id="dropped"></dd></div>
+<div><dt>Last handoff</dt><dd id="handoff"></dd></div>
+</dl>
+</section>
+<aside aria-label="Playground controls">
+<fieldset><legend>Pose</legend><div class="actions">
+<button type="button" data-pose="stand">Stand</button><button type="button" data-pose="rest">Rest</button><button type="button" data-pose="sleep">Sleep</button>
+</div></fieldset>
+<fieldset><legend>Physics</legend><div class="actions">
+<button type="button" id="launch" class="primary">Launch</button><button type="button" id="recover">Recover</button><button type="button" id="reset">Reset</button>
+</div></fieldset>
+<label class="slider" for="horizontal">Horizontal speed <output id="horizontal-value"></output><input id="horizontal" type="range" min="-6" max="6" step=".1" value="1.5"></label>
+<label class="slider" for="vertical">Upward speed <output id="vertical-value"></output><input id="vertical" type="range" min="-4" max="7" step=".1" value="2"></label>
+<label class="slider" for="spin">Spin <output id="spin-value"></output><input id="spin" type="range" min="-12" max="12" step=".25" value="3"></label>
+<label class="slider" for="speed">Time scale <output id="speed-value"></output><input id="speed" type="range" min=".25" max="1" step=".25" value="1"></label>
+<label class="toggle"><input id="anchors" type="checkbox"> Joint anchors</label>
+<label class="toggle"><input id="colliders" type="checkbox"> Collider boxes</label>
+</aside>
+</div>
+</main>
+<!-- playground-bundle -->
+</body>
+</html>
