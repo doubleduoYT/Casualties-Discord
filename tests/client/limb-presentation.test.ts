@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { anatomicalRig, createRig, KinematicModel, PART_IDS, POSE_STRIDE as CORE_STRIDE, type PartId, type PoseName } from "../../src/core/experimental/limbs";
-import { layerOrder, lowestPoint, POSE_STRIDE, presentPose, screenPointOf, type DrawItem, type Facing, type RigView } from "../../src/client/render/limbPresentation";
+import { layerOf, layerOrder, lowestPoint, POSE_STRIDE, presentPose, screenPointOf, type DrawItem, type Facing, type RigView } from "../../src/client/render/limbPresentation";
 
 const S = 120; // points per body height
 const O = { originX: 200, originY: 300 };
@@ -99,6 +99,16 @@ describe("limb presentation adapter (pure)", () => {
       const items = presentPose(model.rig, model.pose("stand"), { facing, pxPerUnit: S, ...O });
       expect(items.filter((it) => it.far).every((it) => it.id.startsWith(far))).toBe(true);
       expect(items.filter((it) => it.far)).toHaveLength(6);
+    }
+  });
+
+  it("caches frozen layer tables (no per-call allocation) and agrees with layerOf", () => {
+    for (const facing of FACINGS) {
+      const t = layerOrder(facing);
+      expect(layerOrder(facing)).toBe(t);
+      expect(Object.isFrozen(t)).toBe(true);
+      t.forEach((id, i) => expect(layerOf(id, facing)).toBe(i));
+      expect(layerOf("unknownPart", facing)).toBe(t.length);
     }
   });
 
