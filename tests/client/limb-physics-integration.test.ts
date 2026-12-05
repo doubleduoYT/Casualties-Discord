@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { articulatedFrame } from "../../src/client/render/limbArt";
-import { layerOrder, presentPose, type Facing } from "../../src/client/render/limbPresentation";
+import { layerOrder, presentPose, screenPointOf, type Facing } from "../../src/client/render/limbPresentation";
 import { KinematicModel } from "../../src/core/experimental/limbs";
 import { CosmeticPhysics } from "../../src/core/experimental/limbs/physics";
 import { articulatedTree, UnverifiedRotationError } from "../../src/phoenix/articulatedTree";
@@ -84,4 +84,93 @@ describe("cosmetic physics through the pure articulated tree", () => {
     expect(physics.recover(true)).toBe(true);
     expect(frame("right")).toEqual(held);
   });
+});
+
+describe("semantic publication policy (test harness)", () => {
+  function publisher(physics: CosmeticPhysics, render: () => ReturnType<typeof articulatedFrame>) {
+    const published: string[] = [];
+    let handoff = physics.lastHandoff;
+    let settlement = physics.settlement;
+    let stepped = 0;
+    function advance(seconds: number) {
+      stepped += physics.advance(seconds);
+      const nextHandoff = physics.lastHandoff;
+      const nextSettlement = physics.settlement;
+      const signal = nextHandoff && nextHandoff !== handoff
+        ? nextHandoff
+        : nextSettlement === "settled" && nextSettlement !== settlement ? "settled" : null;
+      handoff = nextHandoff;
+      settlement = nextSettlement;
+      if (signal) {
+        articulatedTree(render(), { idPrefix, rotation: "centre-cw-degrees" });
+        published.push(signal);
+      }
+    }
+    return { advance, published, get stepped() { return stepped; } };
+  }
+
+  it("publishes only at settlement and successful handback across two complete cycles", () => {
+    const { physics, frame, launch } = fixture();
+    const publication = publisher(physics, () => frame("right"));
+    for (let cycle = 0; cycle < 2; cycle++) {
+      launch();
+      publication.advance(4 / 60);
+      expect(publication.published).toHaveLength(cycle * 2);
+      for (let i = 0; i < 200; i++) publication.advance(4 / 60);
+      expect(publication.published).toHaveLength(cycle * 2 + 1);
+      expect(physics.recover()).toBe(true);
+      for (let i = 0; i < 20; i++) publication.advance(4 / 60);
+      expect(publication.published).toHaveLength(cycle * 2 + 2);
+    }
+    expect(publication.stepped).toBeGreaterThan(1000);
+    expect(publication.published).toEqual(["settled", "recovered", "settled", "recovered"]);
+  });
+
+  it("publishes a numerical reset once, with a distinct reason from recovery", () => {
+    const { physics, frame } = fixture();
+    const publication = publisher(physics, () => frame("right"));
+    const edge = physics.readPose().map((v, i) => i % 3 === 0 ? v + 511.7 : v);
+    physics.setPosedPose(edge);
+    physics.enterRagdoll({ x: 10, y: 0, angle: 0 });
+    for (let i = 0; i < 10; i++) publication.advance(4 / 60);
+    expect(physics.numericalResets).toBe(1);
+    expect(publication.published).toEqual(["numerical-reset"]);
+    expect(frame("right").bounds.bottom).toBeCloseTo(screenFloor, 4);
+  });
+
+  it("does not publish during or after timeout while the pose is held", () => {
+    const { physics, frame, launch } = fixture(1);
+    const publication = publisher(physics, () => frame("right"));
+    launch();
+    for (let i = 0; i < 100; i++) publication.advance(4 / 60);
+    expect(physics.settlement).toBe("timed-out");
+    expect(publication.published).toEqual([]);
+  });
+});
+
+it.each(["right", "left"] as const)("measures actual projected joint-anchor residuals facing %s", facing => {
+  const { physics, launch } = fixture();
+  launch();
+  physics.advance(4 / 60);
+  function maxGap() {
+    const items = presentPose(model.rig, physics.readPose(), {
+      facing, pxPerUnit: scale, originX: screenOriginX, originY: screenFloor + worldFloor * scale,
+    });
+    const byId = new Map(items.map(item => [item.id, item]));
+    const gaps = model.rig.parts.flatMap(part => {
+      const joint = part.joint;
+      if (!joint) return [];
+      const [px, py] = screenPointOf(byId.get(joint.parent)!, ...joint.parentAnchor, scale);
+      const [cx, cy] = screenPointOf(byId.get(part.id)!, ...joint.childAnchor, scale);
+      return [Math.hypot(cx - px, cy - py)];
+    });
+    expect(gaps).toHaveLength(15);
+    const max = Math.max(...gaps);
+    expect(max / scale).toBeCloseTo(physics.jointError, 6);
+    return max;
+  }
+  expect(maxGap()).toBeGreaterThan(0.01);
+  for (let i = 0; i < 180 && physics.settlement === "moving"; i++) physics.advance(4 / 60);
+  expect(physics.settlement).toBe("settled");
+  expect(maxGap()).toBeLessThanOrEqual(0.018 * scale + 0.0001);
 });
