@@ -32,6 +32,7 @@ button:disabled { opacity:.5; }
 output, dd { font-variant-numeric:tabular-nums; }
 .toggle { display:block; margin:8px 0; }
 .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(122px,1fr)); gap:10px 16px; border-top:1px solid #35454c; margin:0; }
+.diagnostics p { font-size:.82rem; margin:8px 0 0; }
 dt { color:#aabbb7; font-size:.8rem; }
 dd { margin:3px 0 0; font-weight:600; }
 @media(max-width:760px) { .workspace { grid-template-columns:1fr; } }
@@ -49,7 +50,7 @@ dd { margin:3px 0 0; font-weight:600; }
 <dl class="stats">
 <div><dt>Mode</dt><dd id="mode">Waiting for JavaScript</dd></div>
 <div><dt>Settlement</dt><dd id="settlement"></dd></div>
-<div><dt>Solver / frame</dt><dd id="timing"></dd></div>
+<div><dt>Active solver / frame</dt><dd id="timing"></dd></div>
 <div><dt>Anchor residual</dt><dd id="anchor"></dd></div>
 <div><dt>Angle residual</dt><dd id="angle"></dd></div>
 <div><dt>Numerical resets</dt><dd id="resets"></dd></div>
@@ -70,6 +71,15 @@ dd { margin:3px 0 0; font-weight:600; }
 <label class="slider" for="speed">Time scale <output id="speed-value"></output><input id="speed" type="range" min=".25" max="1" step=".25" value="1"></label>
 <label class="toggle"><input id="anchors" type="checkbox"> Joint anchors</label>
 <label class="toggle"><input id="colliders" type="checkbox"> Collider boxes</label>
+<fieldset class="diagnostics"><legend>Diagnostics</legend>
+<label class="toggle"><input id="record" type="checkbox"> Record active timings</label>
+<div class="actions">
+<button type="button" id="repeat">Run 5 trials</button>
+<button type="button" id="download" disabled>Download JSON</button>
+</div>
+<p id="diagnostic-status" role="status"></p>
+<p id="diagnostic-summary"></p>
+</fieldset>
 </aside>
 </div>
 </main>
