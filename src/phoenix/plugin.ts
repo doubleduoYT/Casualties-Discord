@@ -19,6 +19,7 @@ import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
+import { StaticPetView } from "./staticPet";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
 import type { SimulationProvider } from "./provider";
 import { DebouncedStore, PhoenixStoragePort, STORAGE_KEYS, type ClientSave } from "./storage";
@@ -31,6 +32,8 @@ export interface PluginHandle {
   /** Diagnostics for tests and the console. */
   readonly debug: {
     pet: PetController | null;
+    /** CLIENT-003 static fallback view (default render mode). */
+    staticPet: StaticPetView | null;
     renderer: PhoenixRenderer | null;
     store: DebouncedStore;
     sim: SimulationHost;
@@ -67,6 +70,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
 
   // ---------------------------------------------------------- settings
   let pet: PetController | null = null;
+  let staticPet: StaticPetView | null = null;
   let renderer: PhoenixRenderer | null = null;
   let menus: MenuPresenter | null = null;
   let activity: DiscordActivityBridge | null = null;
@@ -93,6 +97,8 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
           px.ui.toast(i18n.t(outcome.ok ? "save.discarded" : "save.discardFailed"));
         });
       },
+      onRenderMode: () => px.ui.toast(i18n.t("settings.renderMode.reload")),
+      onPlacement: () => applyPetSettings(),
       rendererDiagnostic: () => {
         if (diagRunning || stopped) {
           if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
@@ -145,7 +151,28 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   // ---------------------------------------------------------- renderer + pet
   const lifecycle = new LifecycleHeuristic(Date.now());
   const library = new SpriteLibrary(3);
-  try {
+  const renderMode = settings.renderMode === "animated" ? "animated" : "static";
+  const staticConfig = () => {
+    const s = sanitize(settings);
+    return {
+      size: s.size,
+      opacity: s.opacity,
+      edgeOffset: s.floorOffset,
+      x: typeof clientSave.petX === "number" ? Math.max(0, Math.min(320, clientSave.petX)) : 16,
+      visible: !!settings.showPet && clientSave.visible !== false,
+      palette: palette(),
+      placement: settings.placement === "top" ? ("top" as const) : ("bottom" as const),
+    };
+  };
+  if (renderMode === "static") {
+    try {
+      staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main") }, staticConfig());
+      px.log.info("[device-validation] pet render mode: static");
+    } catch (err) {
+      px.log.warn("pet rendering unavailable, menus only:", String(err));
+      staticPet = null;
+    }
+  } else try {
     renderer = new PhoenixRenderer(px, {
       idPrefix,
       pixelate: true,
@@ -182,6 +209,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   }
 
   function applyPetSettings() {
+    staticPet?.setConfig(staticConfig());
     if (!pet) return;
     const s = sanitize(settings);
     pet.setConfig({ size: s.size, opacity: s.opacity, floorOffset: s.floorOffset, wander: settings.wander });
@@ -198,16 +226,22 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     setPalette: (p) => {
       clientSave.palette = p;
       pet?.setAppearance({ palette: p });
+      staticPet?.setConfig({ palette: p });
       store.write(STORAGE_KEYS.client, { ...clientSave });
     },
-    petVisible: () => pet?.isVisible ?? false,
+    petVisible: () => (staticPet ? staticPet.config.visible : (pet?.isVisible ?? false)),
     togglePet: () => {
+      if (staticPet) {
+        clientSave.visible = !staticPet.config.visible;
+        staticPet.setConfig({ visible: clientSave.visible && !!settings.showPet });
+        return;
+      }
       if (!pet) return;
       clientSave.visible = !pet.isVisible;
       pet.setVisible(clientSave.visible && settings.showPet);
     },
-    petNow: () => pet?.pet(),
-    toss: () => pet?.toss(),
+    petNow: () => (staticPet ? staticPet.react("pet") : pet?.pet()),
+    toss: () => (staticPet ? staticPet.react("pet") : pet?.toss()),
   });
 
   try {
@@ -251,6 +285,8 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   // ---------------------------------------------------------- notifications
   removers.push(
     sim.onEvent((e: OutcomeEvent) => {
+      if (e.type === "ate" || e.type === "drank") staticPet?.react("eat");
+      staticPet?.tick();
       if (!settings.notifications) return;
       const name = petName();
       if (e.type === "incapacitated") px.ui.notify({ title: i18n.t("plugin.name"), body: i18n.t("notify.incapacitated", { name }), icon: "res://ic_mana_emoji_face_with_head_bandage" });
@@ -272,7 +308,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
         if (!r.ok && r.reason === "write-failed") px.log.warn("save failed, will retry:", r.error ?? "");
       });
     }
-    const pos = pet?.getPosition();
+    const pos = staticPet ? { x: staticPet.config.x } : pet?.getPosition();
     store.write(STORAGE_KEYS.client, { ...clientSave, v: 1, petX: pos?.x, lastSeenAt: Date.now() } satisfies ClientSave);
   };
 
@@ -313,6 +349,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
         sim.tick(dt);
         activity?.update(dt);
         if (pet && pet.isVisible) pet.update(dt);
+        staticPet?.tick();
         persistTimer += dt;
         if (persistTimer >= 30) {
           persistTimer = 0;
@@ -347,6 +384,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       }
     }
     pet?.dispose();
+    staticPet?.dispose();
     renderer?.dispose();
     library.clear();
   };
@@ -357,6 +395,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     debug: {
       get pet() {
         return pet;
+      },
+      get staticPet() {
+        return staticPet;
       },
       get renderer() {
         return renderer;

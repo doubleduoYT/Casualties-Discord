@@ -230,3 +230,93 @@ How to read the result:
   - change pose only by a throttled remount on discrete state changes, never per frame;
   - no movement or animation for now.
 - **Upstream request:** `ui.mount` should return the created ids, or `open_mount` ops should be indexed in the Mirror. No guessing ids from `next_id` order or from layout sizes.
+
+## 11. CLIENT-003 static fallback (branch `claude/client-003-static`, stacked on #17 `18aab8d`)
+### Device evidence that motivates it (owner, issue #13, PR #17 head `3e55a10`)
+- **Shapes:** A (magenta view), B (res:// candy) and C (pet atlas data-URI image) are all visible, over the plugin settings UI, at the top-left.
+- **Toast:** `root=1 mount=A:ok,B:ok,C:ok find=0 onNode=0 layoutNullAid=0` (the rest was truncated).
+- **What this confirms:** static mounts and data-URI images render, and a plugin cannot discover its mounted nodes.
+- **Still unverified on the device:** bottom placement in chat, taps through `onPress`, root changes, and lifecycle.
+
+### Changes
+- `src/client/render/staticPose.ts` (pure):
+  - `staticPoseFor(presentation, reaction)` maps the discrete states (awake idle/tired/sit with an expression face, sleeping, incapacitated, dead) plus the short reactions "eat" and "pet" to one still pose;
+  - `layoutStaticPose` applies the renderer's frame and face-anchor geometry, frozen to one frame;
+  - `RemountThrottle` enforces ≥ 1 s between remounts and ≤ 20 per minute. It is trailing-edge, so the newest state always wins.
+- `src/phoenix/staticPet.ts`, `StaticPetView`:
+  - mounts the pet **visible** as one tree: a container plus body and face clip views, each holding an image, 5 nodes in total;
+  - mounts only after `ui.root()` is non-null, with backoff from 0.5 s to 8 s;
+  - polls `ui.root()` every 2 s and remounts if it changes;
+  - remounts the whole tree only when the pose key changes, mounting the new tree before removing the old one. The key covers pose, palette, size, opacity, placement, offset, x and visibility;
+  - takes taps through the mount's `onPress`;
+  - never calls `ui.update`, `find` or `onNode`;
+  - `dispose()` is synchronous.
+- `plugin.ts`:
+  - a new setting **"Pet drawing"**, default **Still**. **Animated** stays selectable as experimental and needs a reload;
+  - a new setting **"Pet placement"**, default **Bottom** (`gravity: "bottom|start"`, `translateY: -offset`). **Top** uses the verified `top|start`;
+  - in static mode, a tap opens the main menu; "pet" and "play" show a happy pose for 2.5 s; eating or drinking shows the eat pose for 2.5 s;
+  - the first mount happens after the save has loaded, so the restored pose shows first;
+  - `petX` is kept.
+- Fakes:
+  - `fakePhoenix` gained `settings` overrides and `pressMounted`;
+  - the QuickJS fake gained `ui.root`, MountNode `onPress` and `__press`.
+- Tests:
+  - the existing animated-flow tests now opt into `renderMode: "animated"`;
+  - new `tests/client/static-pet.test.ts` (14 cases);
+  - a new QuickJS case per bundle: 1 mount, 5 nodes, 0 `ui.update`, none hidden, tap → menu, cleanup;
+  - the restart regression now taps the static pet.
+
+### Tests actually executed
+- `tsc` passes.
+- `test:all`: vitest 152/152, core 10/10.
+- Both builds pass.
+- All fake-host results. **No device run.**
+
+### Device checklist for the owner (CLIENT-003 static)
+1. Open a chat. Is the pet visible near the bottom-left, above the message box? If not, switch "Pet placement" to Top and report what happens.
+2. Tap the pet. Does the main menu open?
+3. Rest, Wake and Feed from the menu. Does the pose change within about 1–3 s: sleeping pose, back awake, the eat pose for about 2.5 s?
+4. Hide the pet and show it again from the menu.
+5. Change screens: channel list, another chat, settings. Does the pet stay, or reappear within a few seconds?
+6. Disable or reload the plugin. Does the pet disappear?
+
+### Not claimed
+No movement, wandering or animation in static mode. That requires Sunbird to expose mounted node ids (draft upstream request on #13).
+
+### 11a. Lifecycle fixes for the PR #20 review (codex at `96296f1`, ChatGPT HOLD)
+These changes address codex's findings and ChatGPT's acceptance list. The branch now includes develop `4475e63`.
+
+**Generation guard:**
+- Every mount gets a generation number. `onPress` runs only for the live generation of a visible, non-disposed pet.
+- The generation is invalidated before hide, replacement, root loss and dispose. An old callback that is still registered just increments `staleTaps`.
+
+**Root handling:**
+- **Numeric root:** the tree is mounted under the root id `ui.root()` returned just before (the plain-number path, `js/mount.rs`). The `"root"` alias is used only when the host has no `ui.root`.
+- **Root loss:** when the poll observes `null`, the tree is retired (its taps become inert and its remover runs). The view waits with backoff from 0.5 s to 8 s. It mounts again once a root is observed, including the same id after a `null` interval.
+- **Root change:** the old tree becomes inert immediately. A sticky `forceRemount` keeps the replacement pending across throttled ticks until it is mounted.
+
+**Bounded failures:**
+- `ui.mount` exceptions back off; after 5 failures for the same key the view waits for a state change. Any old tree is still removed.
+- A remover that throws is retried at most 3 times, then dropped with a log line. `dispose()` tries each remover once more and never throws.
+
+**Claims corrected:** the earlier "no gap" claim is removed. Sunbird queues mount and removal as separate jobs, so a replacement is neither atomic nor guaranteed gap-free. The generation guard covers the overlap.
+
+**Fake host:**
+- it now models a numeric root (`replaceRoot(id)`);
+- it resolves the alias when the worker runs the job, and drops a numeric parent that is no longer in the mirror;
+- it keeps every `onPress` it was given (`pressHandlers`), so tests can call stale callbacks.
+
+**Regression tests** (`tests/client/static-pet.test.ts`, "lifecycle" block):
+- stale taps after hide, replacement and dispose;
+- numeric parent;
+- root loss → inert → `null` → same id restores;
+- root switch between the check and the worker job;
+- changed-root replacement pending through throttling;
+- bounded mount failures;
+- bounded remover retries.
+
+**Mutation checks:** reverting the generation guard, using the alias, removing the sticky pending flag, or not retiring on root loss each makes 1–4 tests fail.
+
+**Tests actually executed:** `tsc` passes; vitest 162/162; core 10/10; both builds pass. All fake-host results; **no device run.**
+
+**Still device-only:** bottom placement, touch pass-through and hit targets, flicker during replacement, and real root lifecycle.
