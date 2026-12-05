@@ -16,11 +16,13 @@ const GROUND_FRICTION = 0.40;
 const SETTLE_STEPS = 24;
 const RECOVERY_STEPS = 39;
 const JOINT_TOLERANCE = 0.018;
-const ANGLE_TOLERANCE = 0.045;
+// Quiet supported poses can retain a small angular residual after floor projection.
+const ANGLE_TOLERANCE = 0.06;
 const CONTACT_SLOP = 0.001;
 const TAU = 2 * Math.PI;
 
 export type PhysicsMode = "posed" | "ragdoll" | "recovering";
+export type PhysicsHandoff = "recovered" | "numerical-reset";
 export type Settlement = "inactive" | "moving" | "settled" | "timed-out";
 export interface PhysicsOptions {
   floorY?: number;
@@ -63,6 +65,8 @@ export class CosmeticPhysics {
   private settlementValue: Settlement = "inactive";
   private paused = false;
   private sampledVelocity = false;
+  private hasPosedSample = false;
+  private lastHandoffValue: PhysicsHandoff | null = null;
   private carry = 0;
   private ragdollSteps = 0;
   private quietSteps = 0;
@@ -110,6 +114,7 @@ export class CosmeticPhysics {
   get angleError(): number { return this.angleErrorValue; }
   get droppedSteps(): number { return this.droppedStepsValue; }
   get numericalResets(): number { return this.resetsValue; }
+  get lastHandoff(): PhysicsHandoff | null { return this.lastHandoffValue; }
 
   readPose(out: Float32Array = new Float32Array(this.pose.length)): Float32Array {
     if (out.length !== this.pose.length) throw new RangeError("Invalid pose buffer size");
@@ -131,9 +136,14 @@ export class CosmeticPhysics {
       throw new RangeError("Invalid posed sample");
     }
     for (const value of next) if (!bounded(value, MAX_POSITION)) throw new RangeError("Invalid posed sample");
-    if (sampleSeconds === undefined) this.velocity.fill(0);
-    else this.deriveVelocities(next, this.pose, 1 / sampleSeconds, false);
-    this.sampledVelocity = sampleSeconds !== undefined;
+    if (sampleSeconds === undefined || !this.hasPosedSample || this.paused) {
+      this.velocity.fill(0);
+      this.sampledVelocity = false;
+    } else {
+      this.deriveVelocities(next, this.pose, 1 / sampleSeconds, false);
+      this.sampledVelocity = true;
+    }
+    this.hasPosedSample = !this.paused;
     this.pose.set(next);
     return true;
   }
@@ -151,6 +161,8 @@ export class CosmeticPhysics {
         this.velocity[i + 2] = spin;
       }
     }
+    this.lastHandoffValue = null;
+    this.hasPosedSample = false;
     this.modeValue = "ragdoll";
     this.settlementValue = "moving";
     this.ragdollSteps = 0;
@@ -176,6 +188,7 @@ export class CosmeticPhysics {
     this.carry = 0;
     if (this.modeValue === "posed") {
       this.sampledVelocity = false;
+      this.hasPosedSample = false;
       this.velocity.fill(0);
     }
   }
@@ -286,7 +299,8 @@ export class CosmeticPhysics {
   private measureResiduals() {
     this.jointErrorValue = 0;
     this.angleErrorValue = 0;
-    for (const j of this.joints) {
+    for (let i = 0; i < this.joints.length; i++) {
+      const j = this.joints[i];
       const { parent: p, child: c } = j, a = this.pose;
       const pa = a[p + 2], ca = a[c + 2];
       const dx = a[c] - a[p] + j.childAnchor[0] * Math.cos(ca) - j.childAnchor[1] * Math.sin(ca)
@@ -315,7 +329,7 @@ export class CosmeticPhysics {
     const x = this.recoveryStart[0] - this.stand[0];
     if (fraction >= 1) {
       this.writeStandingPose(x);
-      this.validateState();
+      if (this.validateState()) this.lastHandoffValue = "recovered";
       return;
     }
     this.previous.set(this.pose);
@@ -324,7 +338,8 @@ export class CosmeticPhysics {
     a[0] = start[0];
     a[1] = start[1] + (this.stand[1] + this.floorY - start[1]) * t;
     a[2] = start[2] + wrap(this.stand[2] - start[2]) * t;
-    for (const { child: c, parent: p, parentAnchor, childAnchor } of this.joints) {
+    for (let index = 0; index < this.joints.length; index++) {
+      const { child: c, parent: p, parentAnchor, childAnchor } = this.joints[index];
       const relative = this.recoveryLocal[c + 2];
       const local = relative + wrap(this.stand[c + 2] - this.stand[p + 2] - relative) * t;
       const pa = a[p + 2], ca = pa + local;
@@ -345,10 +360,11 @@ export class CosmeticPhysics {
   }
 
   private validateState(): boolean {
-    for (const value of this.pose) {
-      if (!bounded(value, MAX_POSITION)) {
+    for (let i = 0; i < this.pose.length; i++) {
+      if (!bounded(this.pose[i], MAX_POSITION)) {
         this.resetsValue++;
         this.writeStandingPose(0);
+        this.lastHandoffValue = "numerical-reset";
         return false;
       }
     }
@@ -363,6 +379,7 @@ export class CosmeticPhysics {
     }
     this.velocity.fill(0);
     this.sampledVelocity = false;
+    this.hasPosedSample = false;
     this.modeValue = "posed";
     this.settlementValue = "inactive";
     this.measureResiduals();

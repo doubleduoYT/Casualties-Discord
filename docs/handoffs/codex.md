@@ -72,3 +72,9 @@ Agent: codex. Branch: `codex/limb-001`. Initial base: develop `be50d48`. Synced 
 Agent: codex. Branch: `codex/limb-002`. Base: develop `4011921`. Issue #28. Source: `src/core/experimental/limbs/physics.ts`; interface and measurements: `src/core/experimental/limbs/PHYSICS.md`. Eight numerical regression tests and a reproducible standalone QuickJS benchmark are in `tests/core/`.
 
 Clean install, strict typecheck, 187 client and 32 core tests, and both builds passed. Benchmark results document cloud x64 batch averages separately from provisional Android targets. Settlement and timeout are distinct; recovery from timeout is explicitly opted into. No runtime renderer, survival, injury, persistence, shared-contract or asset changes. Next: independent review of solver, API and client handoff. No physical-device claim.
+
+### PR #30 stabilization
+
+Agent: codex. Synced with develop `bb1c014`. The commit carrying this section is the stabilization head. The first active timed pose seeds the next sample, including after pause and handback. `lastHandoff` distinguishes successful standing recovery and a numerical reset. The quiet angle tolerance accommodates a supported fixture that otherwise timed out. The 45-case sweep settled 45/45 with exact replay, zero resets, and explicit airborne timeout covered separately.
+
+Clean install, 199 client tests, 34 core tests, strict typecheck and both builds passed. Standalone QuickJS x64 p95-batch averages were 0.5384 ms/substep and 2.1534 ms/four-step update. Android timings and the memory soak remain pending. Changed the experimental solver, its tests, and handoff/measurement docs. ChatGPT should review this exact solver head before integrating the separate pure integration tests.

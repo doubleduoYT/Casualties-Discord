@@ -136,6 +136,7 @@ test("grounded recovery starts at the capture and ends at exact translated stand
   assert.equal(sim.mode, "recovering");
   sim.advance(0.05);
   assert.equal(sim.mode, "posed");
+  assert.equal(sim.lastHandoff, "recovered");
   const expected = model.forward(POSES.stand.angles, { ...POSES.stand.root, x: start[0] });
   sim.readPose().forEach((value, index) => near(value, expected[index]));
   assert.ok(sim.readVelocity().every(value => value === 0));
@@ -164,6 +165,7 @@ test("malformed samples are transactional and extreme drift resets the transient
   sim.enterRagdoll({ x: 10, y: 0, angle: 0 });
   sim.advance(0.05);
   assert.equal(sim.numericalResets, 1);
+  assert.equal(sim.lastHandoff, "numerical-reset");
   assert.equal(sim.mode, "posed");
   assert.deepEqual(sim.readPose(), initial);
 });
@@ -178,4 +180,34 @@ test("tail-free profile uses 15 bodies, 14 joints and a stable reusable buffer",
   sim.advance(0.05);
   assert.equal(sim.readPose(out), out);
   assert.ok(out.every(Number.isFinite));
+});
+
+test("first timed sample and the first sample after a pause use the root fallback", () => {
+  const first = model.forward({}, { x: 8, y: 3, angle: 0 });
+  const second = model.forward({}, { x: -8, y: 3, angle: 0 });
+  for (const pause of [false, true]) {
+    const sim = new CosmeticPhysics(model);
+    if (pause) {
+      sim.setPosedPose(second);
+      sim.setPosedPose(first, 0.05);
+      sim.pause();
+      sim.resume();
+    }
+    sim.setPosedPose(second, 0.05);
+    assert.deepEqual(sim.readPose(), second);
+    assert.ok(sim.readVelocity().every(value => value === 0));
+    sim.enterRagdoll({ x: 1.25, y: 0, angle: 0 });
+    near(sim.readVelocity()[0], 1.25);
+  }
+});
+
+test("supported quiet seed settles without waiting out its timeout", () => {
+  const sim = new CosmeticPhysics(model);
+  sim.setPosedPose(model.pose("stand"));
+  sim.enterRagdoll({ x: 1, y: 0.5, angle: 2 });
+  for (let step = 0; step < 420 && sim.settlement === "moving"; step++) sim.advance(1 / 60);
+  assert.equal(sim.settlement, "settled");
+  near(bottom(sim.readPose()), 0);
+  assert.ok(sim.jointError <= 0.018 && sim.angleError <= 0.06);
+  assert.equal(sim.recover(), true);
 });
