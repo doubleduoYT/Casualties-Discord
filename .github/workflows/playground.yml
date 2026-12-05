@@ -1,0 +1,34 @@
+name: Verify physics playground
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playground:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Typecheck the standalone playground
+        run: npx --no-install tsc -p experiments/physics-playground/tsconfig.json
+      - name: Build a standalone HTML file
+        run: node experiments/physics-playground/build.mjs dist/physics-playground.html
+      - name: Upload the offline HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: physics-playground-${{ github.sha }}
+          path: dist/physics-playground.html
+          if-no-files-found: error
+          retention-days: 30
