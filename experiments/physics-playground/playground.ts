@@ -27,6 +27,33 @@ const controls = ["horizontal", "vertical", "spin", "speed"] as const;
 const sliders = Object.fromEntries(controls.map(id => [id, element<HTMLInputElement>(id)])) as Record<typeof controls[number], HTMLInputElement>;
 const anchors = element<HTMLInputElement>("anchors");
 const colliders = element<HTMLInputElement>("colliders");
+const record = element<HTMLInputElement>("record");
+const repeat = element<HTMLButtonElement>("repeat");
+const download = element<HTMLButtonElement>("download");
+const diagnosticStatus = element("diagnostic-status");
+const diagnosticSummary = element("diagnostic-summary");
+const trialCount = 5;
+const trialSeed = { x: 1, y: 0, angle: 2 };
+const trialLaunch = { x: 0, y: 1.28, angle: 0.4 };
+const sampleLimit = 20_000;
+type Phase = "ragdoll" | "recovering";
+interface Sample { phase: Phase; frameMs: number; advanceMs: number | null; clockSteps: number }
+interface Trial {
+  settlement: string;
+  handoff: string | null;
+  anchorResidual: number;
+  angleResidual: number;
+  resets: number;
+  droppedSteps: number;
+}
+let samples: Sample[] = [];
+let discardedSamples = 0;
+let trials: Trial[] = [];
+let runningTrials = false;
+let recordingMode = "manual";
+let runStatus = "Idle";
+let trialSettlement: Trial | null = null;
+let lastSummaryCount = 0;
 const stats = Object.fromEntries(["mode", "settlement", "timing", "anchor", "angle", "resets", "dropped", "handoff"].map(id => [id, element(id)]));
 const camera = { x: 0, y: 0 };
 let name: PoseName | null = "stand";
@@ -89,7 +116,7 @@ function hit(x: number, y: number) {
   });
 }
 canvas.addEventListener("pointerdown", event => {
-  if (drag || event.button !== 0) return;
+  if (drag || runningTrials || event.button !== 0) return;
   const rect = canvas.getBoundingClientRect();
   if (!hit(event.clientX - rect.left, event.clientY - rect.top)) return;
   if (physics.mode !== "posed") {
@@ -201,27 +228,162 @@ function render() {
     }
   }
 }
+function describe(values: number[]) {
+  values.sort((a, b) => a - b);
+  const pick = (q: number) => values.length ? values[Math.ceil(values.length * q) - 1] : null;
+  return { count: values.length, p50: pick(0.5), p95: pick(0.95), p99: pick(0.99) };
+}
+
+function metrics(phase?: Phase) {
+  const selected = phase ? samples.filter(sample => sample.phase === phase) : samples;
+  return {
+    frameIntervalsMs: describe(selected.map(sample => sample.frameMs)),
+    activeAdvanceMs: describe(selected.flatMap(sample => sample.advanceMs === null ? [] : [sample.advanceMs])),
+    returnedClockSteps: selected.reduce((sum, sample) => sum + sample.clockSteps, 0),
+  };
+}
+
+function beginTrial() {
+  choosePose("stand", true);
+  physics.setPosedPose(model.forward({}, trialLaunch, buffer));
+  throwPose(trialSeed);
+  trialSettlement = null;
+  runStatus = `Trial ${trials.length + 1} of ${trialCount}`;
+}
+
+function finishRun(status: string) {
+  runningTrials = false;
+  record.checked = false;
+  runStatus = status;
+  lastStats = Number.NEGATIVE_INFINITY;
+}
+
+repeat.onclick = () => {
+  if (runningTrials) {
+    finishRun("Cancelled");
+    return;
+  }
+  samples = [];
+  lastSummaryCount = 0;
+  discardedSamples = 0;
+  trials = [];
+  record.checked = true;
+  recordingMode = "fixed-trials";
+  runningTrials = true;
+  anchors.checked = false;
+  colliders.checked = false;
+  sliders.speed.value = "1";
+  sliders.speed.dispatchEvent(new Event("input"));
+  beginTrial();
+  lastFrame = performance.now();
+};
+record.onchange = () => {
+  if (record.checked) {
+    samples = [];
+    lastSummaryCount = 0;
+    discardedSamples = 0;
+    trials = [];
+    recordingMode = "manual";
+  }
+  runStatus = record.checked ? "Recording active frames" : "Recording stopped";
+};
+download.onclick = () => {
+  const report = {
+    schemaVersion: 1,
+    source: "standalone browser playground",
+    mode: recordingMode,
+    status: runStatus,
+    fixture: recordingMode === "fixed-trials" ? { repeats: trialCount, launch: trialLaunch, velocity: trialSeed, timeScale: 1 } : null,
+    viewport: { width: canvas.clientWidth, height: canvas.clientHeight, pixelRatio: devicePixelRatio },
+    discardedSamples,
+    metrics: { total: metrics(), ragdoll: metrics("ragdoll"), recovering: metrics("recovering") },
+    trials,
+    samples,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "casualties-physics-diagnostics.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+document.addEventListener("visibilitychange", () => {
+  lastFrame = performance.now();
+  if (!document.hidden) return;
+  if (runningTrials) finishRun("Interrupted when page was hidden");
+  else if (record.checked) {
+    record.checked = false;
+    runStatus = "Recording stopped when page was hidden";
+  }
+});
+
+function collectTrial() {
+  if (!runningTrials) return;
+  if (!trialSettlement && (physics.settlement === "settled" || physics.settlement === "timed-out")) {
+    trialSettlement = {
+      settlement: physics.settlement, handoff: null, anchorResidual: physics.jointError,
+      angleResidual: physics.angleError, resets: 0, droppedSteps: 0,
+    };
+    physics.recover(physics.settlement === "timed-out");
+    return;
+  }
+  const handoff = physics.lastHandoff;
+  if (!handoff) return;
+  trials.push({
+    ...(trialSettlement ?? { settlement: physics.settlement, anchorResidual: physics.jointError, angleResidual: physics.angleError }),
+    handoff, resets: physics.numericalResets, droppedSteps: physics.droppedSteps,
+  });
+  if (trials.length === trialCount) finishRun("Completed 5 trials");
+  else beginTrial();
+}
+
 function tick(now: number) {
-  const elapsed = Math.min(0.1, (now - lastFrame) / 1000) * sliders.speed.valueAsNumber;
+  const frameMs = Math.max(0, now - lastFrame);
+  const elapsed = Math.min(0.1, frameMs / 1000) * sliders.speed.valueAsNumber;
   lastFrame = now;
-  if (physics.mode !== "posed" && !drag) {
+  const phase = physics.mode === "recovering" ? "recovering"
+    : physics.settlement === "moving" ? "ragdoll" : null;
+  solverMs = 0;
+  if (phase && !drag && !document.hidden && frameMs > 0) {
     const start = performance.now();
-    if (physics.advance(elapsed) > 0) solverMs = solverMs * 0.85 + (performance.now() - start) * 0.15;
-  } else solverMs = 0;
+    const clockSteps = physics.advance(elapsed);
+    const advanceMs = clockSteps ? performance.now() - start : null;
+    solverMs = advanceMs ?? 0;
+    if (record.checked) {
+      if (samples.length < sampleLimit) samples.push({ phase, frameMs, advanceMs, clockSteps });
+      else discardedSamples++;
+    }
+    collectTrial();
+  }
   render();
   const canRecover = physics.settlement === "settled" || physics.settlement === "timed-out";
-  recover.disabled = !canRecover;
+  repeat.textContent = runningTrials ? "Cancel trials" : "Run 5 trials";
+  repeat.disabled = !!drag;
+  record.disabled = runningTrials;
+  download.disabled = runningTrials || (!samples.length && !trials.length);
+  element<HTMLButtonElement>("reset").disabled = runningTrials;
+  for (const control of Object.values(sliders)) control.disabled = runningTrials;
+  anchors.disabled = runningTrials;
+  colliders.disabled = runningTrials;
+  recover.disabled = !canRecover || runningTrials;
   recover.textContent = physics.settlement === "timed-out" ? "Recover from timeout" : "Recover";
-  launch.disabled = physics.mode !== "posed" || drag !== null;
+  launch.disabled = runningTrials || physics.mode !== "posed" || drag !== null;
   for (const button of poses) {
     button.setAttribute("aria-pressed", String(button.dataset.pose === name));
-    button.disabled = physics.mode !== "posed" || drag !== null;
+    button.disabled = runningTrials || physics.mode !== "posed" || drag !== null;
   }
   if (now - lastStats >= 100) {
     lastStats = now;
     stats.mode.textContent = drag ? "dragging" : physics.mode;
     stats.settlement.textContent = physics.settlement;
-    stats.timing.textContent = `${solverMs.toFixed(2)} ms`;
+    stats.timing.textContent = phase ? `${solverMs.toFixed(2)} ms` : "Idle";
+    diagnosticStatus.textContent = runStatus;
+    if (record.checked) diagnosticSummary.textContent = `${samples.length} active frame samples`;
+    else if (samples.length && lastSummaryCount !== samples.length) {
+      const summary = metrics();
+      diagnosticSummary.textContent = `p95 frame ${summary.frameIntervalsMs.p95?.toFixed(2)} ms · p95 solver ${summary.activeAdvanceMs.p95?.toFixed(2) ?? "—"} ms`;
+      lastSummaryCount = samples.length;
+    }
     stats.anchor.textContent = `${physics.jointError.toFixed(4)} h`;
     stats.angle.textContent = `${physics.angleError.toFixed(4)} rad`;
     stats.resets.textContent = String(priorResets + physics.numericalResets);
