@@ -4,6 +4,13 @@
  *  - mount() returns only a remover; ids are found by accessibilityId.
  *  - Unknown prop names throw (runtime-mobile/src/js/wire.rs parse_props).
  *  - storage.set counts as a disk write (runtime/src/js/storage.rs).
+ *
+ * `mirror: "sunbird"` models what the pinned source actually does with
+ * plugin mounts (issue #13): the mount is applied later by the patches worker
+ * (here: on the next wake() or flushMounts()), is dropped when there is no
+ * root, and its nodes never reach the Mirror, so find/onNode never see them
+ * and view events on them carry `accessibilityId: null`. The default
+ * ("ideal") keeps the older optimistic behaviour for the existing tests.
  */
 import type { MountNode, PhoenixApi, Sig, ViewEvent } from "../../../src/phoenix/sunbird-api";
 import { VERIFIED_PROP_NAMES, EVENTS } from "../../../src/phoenix/renderer";
@@ -21,6 +28,10 @@ export interface FakeOptions {
   onNode?: boolean;
   hooks?: boolean;
   gatewayEvents?: string[];
+  /** "ideal" (default, optimistic) or "sunbird" (faithful to 9823d96, see header). */
+  mirror?: "ideal" | "sunbird";
+  /** ui.root() result in "sunbird" mode; null = root not drawn yet. */
+  rootReady?: boolean;
 }
 
 export function createFakePhoenix(opts: FakeOptions = {}) {
@@ -42,6 +53,17 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
   let nextId = 100;
   let nextMount = 1;
   let diskWrites = 0;
+  const sunbird = opts.mirror === "sunbird";
+  let rootReady = opts.rootReady ?? true;
+  /** Mounts queued for the "worker" in sunbird mode. */
+  const pendingMounts: (() => void)[] = [];
+  const hostLog: string[] = [];
+  /** Node ids that reached the Mirror (host-created). Plugin mounts never do in sunbird mode. */
+  const mirrored = (id: number) => !sunbird || !mountedIds.has(id);
+  const mountedIds = new Set<number>();
+  const flushMounts = () => {
+    for (const m of pendingMounts.splice(0)) m();
+  };
   const allowed = new Set([...VERIFIED_PROP_NAMES]);
 
   const checkProps = (props: Record<string, unknown> = {}) => {
@@ -52,6 +74,10 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
   const gateway: Record<string, Sig<unknown>> = {};
   for (const n of gatewayNames) gateway[n] = { toString: () => `gateway.${n}` } as unknown as Sig<unknown>;
 
+  const checkTree = (n: MountNode) => {
+    checkProps(n.props);
+    for (const c of n.children ?? []) checkTree(c);
+  };
   const mountTree = (parent: number | "root", n: MountNode, mountId: number, created: number[]) => {
     checkProps(n.props);
     const id = nextId++;
@@ -83,6 +109,24 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
     Object.assign(ui, {
       mount(parent: number | "root", node: MountNode) {
         const mountId = nextMount++;
+        checkTree(node); // wire.rs parses props synchronously and throws in the plugin call
+        if (sunbird) {
+          let removed = false;
+          pendingMounts.push(() => {
+            if (removed) return;
+            if (parent === "root" && !rootReady) {
+              hostLog.push(`mount ${mountId}: parent/root not available`);
+              return;
+            }
+            const created: number[] = [];
+            mountTree(parent, node, mountId, created);
+            for (const id of created) mountedIds.add(id);
+          });
+          return () => {
+            removed = true;
+            for (const [id, n] of nodes) if (n.mountId === mountId) nodes.delete(id);
+          };
+        }
         const created: number[] = [];
         mountTree(parent, node, mountId, created);
         if (opts.onNode !== false)
@@ -105,7 +149,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
         const out: number[] = [];
         for (const n of nodes.values()) {
           const aid = n.props.accessibilityId as string | undefined;
-          if (!aid) continue;
+          if (!aid || !mirrored(n.id)) continue;
           if (typeof match === "string" ? aid.includes(match) : "exact" in match ? aid === match.exact : aid.startsWith(match.prefix)) out.push(n.id);
         }
         return out;
@@ -119,6 +163,9 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
         if (!eventHandlers.has(event)) eventHandlers.set(event, new Set());
         eventHandlers.get(event)!.add(h);
         return () => eventHandlers.get(event)!.delete(h);
+      },
+      root() {
+        return sunbird ? (rootReady ? 1 : null) : 1;
       },
     });
   }
@@ -195,6 +242,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
     },
     /** Resolves every pending phoenix.sleep. */
     async wake() {
+      flushMounts();
       const s = sleeps.splice(0);
       for (const r of s) r();
       await new Promise((r) => setTimeout(r, 0));
@@ -204,7 +252,8 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
     },
     emitView(event: string, node: number, payload: unknown = {}, accessibilityId?: string | null) {
       const n = nodes.get(node);
-      const ev: ViewEvent = { node, event, payload, accessibilityId: accessibilityId !== undefined ? accessibilityId : ((n?.props.accessibilityId as string) ?? null) };
+      const known = mirrored(node) ? ((n?.props.accessibilityId as string) ?? null) : null;
+      const ev: ViewEvent = { node, event, payload, accessibilityId: accessibilityId !== undefined ? accessibilityId : known };
       for (const h of eventHandlers.get(event) ?? []) h(ev);
     },
     emitGateway(name: string, payload: unknown) {
@@ -216,6 +265,15 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
     },
     nodesWithLabel(label: string) {
       return [...nodes.values()].filter((n) => n.props.accessibilityLabel === label);
+    },
+    flushMounts,
+    hostLog,
+    setRootReady(v: boolean) {
+      rootReady = v;
+    },
+    /** Nodes created by plugin mounts (in sunbird mode, invisible to find/onNode). */
+    mountedNodes() {
+      return [...nodes.values()].filter((n) => mountedIds.has(n.id));
     },
     hasEventHandlers(e: keyof typeof EVENTS) {
       return (eventHandlers.get(EVENTS[e])?.size ?? 0) > 0;

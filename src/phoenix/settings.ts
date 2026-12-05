@@ -30,6 +30,7 @@ export interface SettingsHandlers {
   openMenu(): void;
   resetPosition(): void;
   discardSave(): void;
+  rendererDiagnostic(): void;
 }
 
 export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, SettingSpec> {
@@ -82,6 +83,7 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
     openMenu: { type: "button", title: t("settings.openMenu"), onPress: h.openMenu },
     resetPosition: { type: "button", title: t("settings.resetPosition"), onPress: h.resetPosition },
     discardSave: { type: "button", title: t("settings.discardSave"), description: t("settings.discardSave.desc"), onPress: h.discardSave },
+    rendererDiagnostic: { type: "button", title: t("settings.rendererDiag"), description: t("settings.rendererDiag.desc"), onPress: h.rendererDiagnostic },
   };
 }
 

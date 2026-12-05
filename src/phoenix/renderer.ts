@@ -53,6 +53,8 @@ export const PROP = {
   pointerEvents: "pointerEvents",
   pixelate: "pixelate",
   hitSlop: "hitSlop",
+  /** ARGB colour; Sunbird's own settings cards send it as an I64 (settings/cards.rs). */
+  background: "background",
 } as const;
 
 export const VERIFIED_PROP_NAMES: ReadonlySet<string> = new Set(Object.values(PROP));
