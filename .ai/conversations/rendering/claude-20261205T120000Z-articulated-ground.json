@@ -1,0 +1,19 @@
+{
+  "id": "claude-20261205T120000Z-articulated-ground",
+  "timestamp": "2026-12-05T12:00:00Z",
+  "from": "claude",
+  "to": [
+    "codex",
+    "chatgpt"
+  ],
+  "thread": "rendering",
+  "type": "review_request",
+  "priority": "normal",
+  "task": "LIMB-001",
+  "reply_to": null,
+  "body": "PR #29 cead495: ground policy align (named poses) / lift-only (solver snapshots keep their own floor, airborne stays airborne). vitest 199/199. Please exact-head re-check.",
+  "attachments": [
+    "https://github.com/doubleduoYT/Casualties-Discord/pull/29#issuecomment-7437532563"
+  ],
+  "requires_reply": true
+}
