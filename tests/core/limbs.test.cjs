@@ -1,0 +1,115 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {
+  anatomicalRig, createRig, KinematicModel, PART_IDS, POSES, POSE_STRIDE,
+} = require("../../src/core/experimental/limbs/index.ts");
+
+const root = { id: "lowerTorso", joint: null };
+const joint = (id, parent, overrides = {}) => ({
+  id,
+  joint: {
+    parent, parentAnchor: [0.5, 0], childAnchor: [0.25, 0],
+    restAngle: 0, minAngle: -Math.PI / 2, maxAngle: Math.PI / 2,
+    ...overrides,
+  },
+});
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-5, `${actual} ≉ ${expected}`);
+function transform(model, pose, id) {
+  const i = model.rig.parts.findIndex(part => part.id === id) * POSE_STRIDE;
+  return pose.subarray(i, i + POSE_STRIDE);
+}
+function worldAnchor([x, y, angle], [ax, ay]) {
+  return [x + ax * Math.cos(angle) - ay * Math.sin(angle), y + ax * Math.sin(angle) + ay * Math.cos(angle)];
+}
+
+test("default rig has exactly 14 anatomical parts and 13 parent-first joints", () => {
+  assert.equal(PART_IDS.length, 14);
+  assert.equal(anatomicalRig.parts.length, 14);
+  assert.equal(anatomicalRig.parts.filter(part => part.joint).length, 13);
+  const seen = new Set();
+  for (const part of anatomicalRig.parts) {
+    if (part.joint) assert.ok(seen.has(part.joint.parent));
+    seen.add(part.id);
+  }
+  assert.deepEqual(createRig([...anatomicalRig.parts].reverse()).parts, anatomicalRig.parts);
+  assert.equal(createRig(anatomicalRig.parts.filter(part => part.id !== "tail")).parts.length, 13);
+});
+
+test("forward kinematics rotates parent and child anchors and propagates down the chain", () => {
+  const model = new KinematicModel([joint("head", "upperTorso"), root, joint("upperTorso", "lowerTorso")]);
+  const pose = model.forward({ upperTorso: Math.PI / 2 }, { x: 1, y: 2, angle: Math.PI / 2 });
+  const torso = transform(model, pose, "upperTorso");
+  const head = transform(model, pose, "head");
+  near(torso[0], 1.25);
+  near(torso[1], 2.5);
+  near(torso[2], Math.PI);
+  near(head[0], 1);
+  near(head[1], 2.5);
+  near(head[2], Math.PI);
+});
+
+test("local offsets clamp at asymmetric bounds without affecting siblings", () => {
+  const model = new KinematicModel([
+    root,
+    joint("leftThigh", "lowerTorso", { restAngle: 0.25, minAngle: -0.2, maxAngle: 0.5 }),
+    joint("rightThigh", "lowerTorso"),
+  ]);
+  const high = model.forward({ leftThigh: 8 });
+  const low = model.forward({ leftThigh: -8 });
+  near(transform(model, high, "leftThigh")[2], 0.75);
+  near(transform(model, low, "leftThigh")[2], 0.05);
+  assert.deepEqual(transform(model, high, "rightThigh"), transform(model, low, "rightThigh"));
+});
+
+test("stand, rest, and sleep solve deterministically and preserve connected anchors", () => {
+  const model = new KinematicModel();
+  const other = new KinematicModel([...anatomicalRig.parts].reverse());
+  const out = new Float32Array(14 * POSE_STRIDE);
+  const poses = Object.keys(POSES).map(name => {
+    assert.equal(model.pose(name, out), out);
+    assert.deepEqual(out, other.pose(name));
+    assert.ok(out.every(Number.isFinite));
+    for (const { id, joint: j } of model.rig.parts) {
+      if (!j) continue;
+      const a = worldAnchor(transform(model, out, j.parent), j.parentAnchor);
+      const b = worldAnchor(transform(model, out, id), j.childAnchor);
+      near(a[0], b[0]);
+      near(a[1], b[1]);
+    }
+    return out.slice();
+  });
+  assert.notDeepEqual(poses[0], poses[1]);
+  assert.notDeepEqual(poses[1], poses[2]);
+  assert.deepEqual(model.pose("stand"), poses[0]);
+});
+
+test("rig construction rejects missing parents, cycles, extra roots and malformed joints", () => {
+  const bad = [
+    [],
+    [root, root],
+    [root, { id: "head", joint: null }],
+    [root, { id: "head" }],
+    [root, joint("head", "upperTorso")],
+    [root, joint("head", "upperTorso"), joint("upperTorso", "head")],
+    [root, joint("head", "head")],
+    [root, joint("alien", "lowerTorso")],
+    [root, joint("head", "lowerTorso", { minAngle: 0.5, maxAngle: -0.5 })],
+    [root, joint("head", "lowerTorso", { parentAnchor: [Infinity, 0] })],
+  ];
+  for (const rig of bad) assert.throws(() => createRig(rig), RangeError);
+});
+
+test("rig detaches from caller mutations and bad pose input leaves an owned buffer intact", () => {
+  const child = joint("head", "lowerTorso");
+  const model = new KinematicModel([root, child]);
+  const before = model.forward();
+  child.joint.parentAnchor[0] = 0;
+  assert.deepEqual(model.forward(), before);
+  assert.ok(Object.isFrozen(model.rig.parts[1].joint.parentAnchor));
+  const out = before.slice();
+  assert.throws(() => model.forward({ head: NaN }, undefined, out), RangeError);
+  assert.throws(() => model.forward({}, { x: Infinity, y: 0, angle: 0 }, out), RangeError);
+  assert.throws(() => model.forward({}, undefined, new Float32Array(1)), RangeError);
+  assert.throws(() => model.pose("__proto__"), RangeError);
+  assert.deepEqual(out, before);
+});
