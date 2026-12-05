@@ -1,6 +1,6 @@
 {
   "plugin.name": "Casualties: Discord",
-  "plugin.mockBanner": "미리보기 — 모의 시뮬레이션 (코어 미병합)",
+  "plugin.mockBanner": "미리보기 빌드 — 모의 시뮬레이션, 별도 저장",
   "menu.title": "{name}",
   "menu.status": "상태",
   "menu.inventory": "인벤토리",
@@ -93,6 +93,10 @@
   "diag.running": "진단 중: 왼쪽 위에서 자홍색 사각형, 사탕 아이콘, 펫을 찾아 주세요 (10초).",
   "diag.result": "진단 완료: {summary}",
   "diag.busy": "진단이 이미 실행 중이에요.",
+  "menu.resupply": "보급품 채우기",
+  "reason.supplies-available": "아직 먹이와 물이 있어요. 다 떨어진 것만 다시 채울 수 있어요.",
+  "hint.resupply": "{items} 없음: 메뉴에서 보급품을 채워 주세요",
+  "action.resupplied": "보급품을 채웠어요.",
   "settings.renderMode": "펫 그리기 방식",
   "settings.renderMode.desc": "정지: 지금 Sunbird에서 보이고, 펫 상태가 바뀔 때 자세가 바뀌어요. 애니메이션: 새 Sunbird가 필요하고 지금은 보이지 않아요. 다시 불러온 뒤 적용돼요.",
   "settings.renderMode.static": "정지 (권장)",

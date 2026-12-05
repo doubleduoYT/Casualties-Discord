@@ -96,6 +96,13 @@ export function itemLabel(i18n: I18n, itemId: string): string {
 const dispatch = (action: PetAction): UiAction => ({ kind: "dispatch", action });
 const menu = (m: MenuId, arg?: string): UiAction => ({ kind: "menu", menu: m, arg });
 
+/** Known items with no stack in the inventory (what "Restock supplies" would recreate). */
+export function missingSupplies(s: PetSnapshot): string[] {
+  return Object.keys(ITEM_ROLES).filter((id) => !s.inventory.some((e) => e.itemId === id && e.quantity > 0));
+}
+
+const restock = (t: (k: string) => string): UiOption => ({ label: t("menu.resupply"), icon: ICONS.inventory, action: dispatch({ type: "resupply" }) });
+
 export function buildView(id: MenuId, _arg: string | undefined, s: PetSnapshot, ctx: ViewContext): View {
   const { i18n } = ctx;
   const t = i18n.t.bind(i18n);
@@ -115,6 +122,8 @@ export function buildView(id: MenuId, _arg: string | undefined, s: PetSnapshot, 
         { label: t("menu.appearance"), icon: ICONS.appearance, action: menu("appearance") },
         { label: t(ctx.petVisible ? "menu.hidePet" : "menu.showPet"), icon: ICONS.visibility, action: { kind: "toggleVisible" } },
       ];
+      // Appended, never inserted: indices 0-8 above stay stable (CORE-002 review).
+      if (missingSupplies(s).length > 0) options.push(restock(t));
       return { kind: "choice", title: ctx.mock ? `${name} · ${t("plugin.mockBanner")}` : t("menu.title", { name }), options };
     }
     case "status": {
@@ -136,7 +145,8 @@ export function buildView(id: MenuId, _arg: string | undefined, s: PetSnapshot, 
       return { kind: "page", title: t("status.title", { name }), sections };
     }
     case "inventory": {
-      if (s.inventory.length === 0) return { kind: "page", title: t("inventory.title"), sections: [{ type: "text", text: t("inventory.empty") }] };
+      if (s.inventory.length === 0)
+        return { kind: "page", title: t("inventory.title"), sections: [{ type: "text", text: t("inventory.empty") }, { type: "buttons", buttons: [restock(t)] }] };
       const buttons: UiOption[] = s.inventory.map((it) => {
         const label = `${itemLabel(i18n, it.itemId)} ${t("inventory.quantity", { n: it.quantity })}`;
         const role = ITEM_ROLES[it.itemId];
@@ -144,6 +154,8 @@ export function buildView(id: MenuId, _arg: string | undefined, s: PetSnapshot, 
         if (role === "drink") return { label, icon: ICONS.drink, action: dispatch({ type: "drink", itemId: it.itemId }) };
         return { label, action: { kind: "none" } };
       });
+      // Always offered here, so it can be discovered; the core refuses a no-op.
+      buttons.push(restock(t));
       return { kind: "page", title: t("inventory.title"), sections: [{ type: "buttons", buttons }] };
     }
     case "feed":
@@ -176,6 +188,8 @@ export function buildView(id: MenuId, _arg: string | undefined, s: PetSnapshot, 
 export function conditionText(s: PetSnapshot, i18n: I18n): string {
   const t = i18n.t.bind(i18n);
   const out = [t(`cond.${s.condition}`)];
+  const missing = missingSupplies(s);
+  if (missing.length > 0 && s.condition !== "dead") out.push(t("hint.resupply", { items: missing.map((id) => itemLabel(i18n, id)).join(", ") }));
   if (s.condition === "awake" || s.condition === "sleeping") {
     const hints: string[] = [];
     if (s.stats.satiety <= 30) hints.push(t("hint.hungry"));

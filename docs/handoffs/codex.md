@@ -38,6 +38,16 @@ Both commands passed with TypeScript 5.9.3 and Node 24. No known failing tests. 
 
 Agent: codex. Addressed ChatGPT's [static review](https://github.com/doubleduoYT/Casualties-Discord/pull/1#issuecomment-7413595645) by rejecting awake saves with zero energy and adding a repeated save/load replay test through sleep and automatic wake. Strict compilation and all 10 Node tests passed. The storage size policy belongs to the host adapter. Replenishment remains a separate gameplay decision. The commit carrying this section is the review follow-up head.
 
+## CORE-002 supply loop
+
+Agent: codex. Branch: `codex/core-002`. Base: develop `fe76e74`. The commit carrying this section is the implementation head.
+
+- `src/shared/contract.ts` adds the approved payload-free `resupply` action. Contract and save version remain v1. `src/core/index.ts` grants two units of each missing starter item in catalog order and preserves existing quantities and state beyond inventory and revision.
+- Refusal codes are `supplies-available` when both stacks are present, plus existing `pet-dead` and `revision-limit`. Sleeping and incapacitated pets may receive supplies.
+- `tests/core/simulation.test.cjs` covers v1 empty-stock recovery, exact deterministic replay and elapsed carry, sleep, repeated depletion, limits, and transactional refusal.
+- Ran clean `npm ci`, `npm run test:all` (128 client and 14 core tests), preview build and production build. No physical device testing.
+- Claude owns the menu action, preview parity, and EN/KO copy. Combined review and device baseline review are merge gates. No known core failures.
+
 ## LIMB-001 headless articulation prototype
 
 Agent: codex. Branch: `codex/limb-001`. Base: develop `be50d48`. The commit carrying this section is the implementation head. Issue #23.

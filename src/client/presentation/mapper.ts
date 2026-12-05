@@ -97,6 +97,8 @@ export function reactionFor(e: OutcomeEvent): Reaction | null {
       return { face: "happy", faceSeconds: 2, fx: "plus", squash: true };
     case "incapacitated":
       return { face: "hurt", faceSeconds: 3, fx: "alert" };
+    case "resupplied":
+      return { face: "happy", faceSeconds: 1.5 };
     case "refused":
       return { face: "sad", faceSeconds: 1.2, fx: "sweat" };
     default:

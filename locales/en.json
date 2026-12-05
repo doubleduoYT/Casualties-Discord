@@ -1,6 +1,6 @@
 {
   "plugin.name": "Casualties: Discord",
-  "plugin.mockBanner": "Preview — mock simulation (core not merged yet)",
+  "plugin.mockBanner": "Preview build — mock simulation, separate save",
   "menu.title": "{name}",
   "menu.status": "Status",
   "menu.inventory": "Inventory",
@@ -93,6 +93,10 @@
   "diag.running": "Diagnostic: look near the top-left for a magenta square, a candy icon and the pet (10 s).",
   "diag.result": "Diagnostic finished: {summary}",
   "diag.busy": "The diagnostic is already running.",
+  "menu.resupply": "Restock supplies",
+  "reason.supplies-available": "You still have food and water. Restocking only refills what has run out.",
+  "hint.resupply": "Out of {items}: restock from the menu",
+  "action.resupplied": "Supplies restocked.",
   "settings.renderMode": "Pet drawing",
   "settings.renderMode.desc": "Still: works on the current Sunbird and changes pose when the pet's state changes. Animated: needs a newer Sunbird and stays invisible today. Applies after a reload.",
   "settings.renderMode.static": "Still (recommended)",
