@@ -114,14 +114,25 @@ export function shade(argb: number, k: number): number {
 }
 
 /**
+ * How a frame meets the floor line `floorY`:
+ *  - "align": shift so the art union's bottom sits exactly on it. For named
+ *    static poses only (stand/rest/sleep are grounded by definition).
+ *  - "lift-only": keep the pose's own ground reference (e.g. a LIMB-002
+ *    solver snapshot, where presentPose's originY is already the solver
+ *    floor) and only lift the art if a detail would poke below the floor.
+ *    An airborne pose stays airborne (Codex review of #29 at d44edb1).
+ */
+export type GroundPolicy = "align" | "lift-only";
+
+/**
  * Builds the flat rectangle list for one discrete pose. `items` come from
- * presentPose with the same `pxPerUnit` and `facing`. If `floorY` is given,
- * everything is shifted vertically so the union's bottom sits on it.
- * Allocates (one call per discrete pose change, never per frame).
+ * presentPose with the same `pxPerUnit` and `facing`. Without `floorY` the
+ * geometry is left as presented. Allocates (one call per discrete pose
+ * change, never per frame).
  */
 export function articulatedFrame(
   items: readonly DrawItem[],
-  o: { facing: Facing; pxPerUnit: number; floorY?: number },
+  o: { facing: Facing; pxPerUnit: number; floorY?: number; ground?: GroundPolicy },
   art: Readonly<Record<string, PartArt>> = PLACEHOLDER_LIMB_ART,
 ): ArticulatedFrame {
   const s = o.pxPerUnit;
@@ -141,7 +152,8 @@ export function articulatedFrame(
   }
   const bounds = unionBounds(rects);
   if (o.floorY !== undefined) {
-    const dy = o.floorY - bounds.bottom;
+    const lift = o.floorY - bounds.bottom; // negative = move up
+    const dy = (o.ground ?? "align") === "align" ? lift : Math.min(0, lift);
     for (const r of rects) r.cy += dy;
     bounds.top += dy;
     bounds.bottom += dy;

@@ -408,3 +408,10 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - Mutation checks: details ignoring rotation/mirror, no far shade, missing container offset, removed rotation gate, and unrotated bounds each fail a test.
 - **Suite:** `npm run test:all` → vitest 198/198, core 24/24.
 - **Not done (by design):** production integration, a setting, continuous animation, per-step remount, and C:U skins.
+- **Ground policy** (Codex review of #29 at `d44edb1`). `articulatedFrame` now takes `ground: "align" | "lift-only"`.
+  - `"align"` (the default when `floorY` is given) is for named static poses only.
+  - `"lift-only"` is for LIMB-002 solver snapshots. It keeps the solver's ground reference, so an airborne pose stays airborne, and only lifts the art when a detail would poke below the floor.
+  - Compatibility run of #30 `850f6d8` + #29 in a scratch worktree (not committed; pure/mock):
+    - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
+    - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
+    - there are 2 mounts per episode.

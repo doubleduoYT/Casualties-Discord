@@ -104,6 +104,24 @@ describe("articulated placeholder art (pure)", () => {
     expect(st.bounds.bottom - st.bounds.top).toBeLessThan(S * 1.05);
   });
 
+  it("lift-only keeps a dynamic pose's own ground reference: airborne stays airborne, poking details are lifted", () => {
+    // Airborne: pelvis-centred raw forward() lifted 0.5 units above the grounded stand.
+    const air = model.pose("stand");
+    for (let k = 1; k < air.length; k += 3) air[k] += 0.5;
+    const items = presentPose(model.rig, air, { facing: "right", pxPerUnit: S, originX: 200, originY: FLOOR });
+    const asPresented = articulatedFrame(items, { facing: "right", pxPerUnit: S });
+    const lifted = articulatedFrame(items, { facing: "right", pxPerUnit: S, floorY: FLOOR, ground: "lift-only" });
+    expect(lifted.bounds.bottom).toBeCloseTo(FLOOR - 0.5 * S, 0); // not dropped to the floor
+    expect(lifted.rects).toEqual(asPresented.rects);
+    // Sunk 3 pt below the floor: lift-only raises it exactly onto the floor; align would too.
+    const sunk = model.pose("stand");
+    for (let k = 1; k < sunk.length; k += 3) sunk[k] -= 3 / S;
+    const sItems = presentPose(model.rig, sunk, { facing: "left", pxPerUnit: S, originX: 200, originY: FLOOR });
+    expect(articulatedFrame(sItems, { facing: "left", pxPerUnit: S, floorY: FLOOR, ground: "lift-only" }).bounds.bottom).toBeCloseTo(FLOOR, 6);
+    // Default with floorY stays "align" for named poses.
+    expect(articulatedFrame(items, { facing: "right", pxPerUnit: S, floorY: FLOOR }).bounds.bottom).toBeCloseTo(FLOOR, 6);
+  });
+
   it("works without the optional tail", () => {
     const noTail = new KinematicModel(createRig(anatomicalRig.parts.filter((p) => p.id !== "tail")).parts);
     const f = frame("stand", "right", noTail);
