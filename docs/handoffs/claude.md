@@ -320,3 +320,20 @@ These changes address codex's findings and ChatGPT's acceptance list. The branch
 **Tests actually executed:** `tsc` passes; vitest 162/162; core 10/10; both builds pass. All fake-host results; **no device run.**
 
 **Still device-only:** bottom placement, touch pass-through and hit targets, flicker during replacement, and real root lifecycle.
+
+## 12. DIALOGUE-001 speech bubble on the static renderer (branch `claude/dialogue-bubble`, stacked on #20 `35025e1`)
+
+Task: Priority 3 of the 2026-12-05 assignment: native speech bubble using the merged `DialogueEngine` (#15), no per-character remounting, discrete text while Sunbird 9823d96 cannot update mounted nodes.
+
+Changes (client/phoenix/locales/tests only; core and the engine are unchanged):
+- `src/phoenix/discreteMount.ts`: the PR #20 mount lifecycle (generations, numeric root, root loss/restore, pending replacement through the throttle, bounded mount/remover failures, synchronous dispose) extracted unchanged so pet and bubble share one implementation. `StaticPetView` now delegates to it; its 23 tests pass unchanged and log lines keep the "static pet" prefix.
+- `src/client/render/speechPresenter.ts` (pure; kept out of `src/client/dialogue/`, which ChatGPT owns per #15): wraps the engine; `current()` is null while the engine is typing and the complete line once typing finished, so each line is at most one mount and one removal. Extra rate limits on top of the engine cooldown: 12 s between ordinary lines, 4 s between priority lines (alternating eat/pet bursts), at most 4 lines per minute; passive mood lines every 90–240 s only when silent; time steps split to ≤1 s with a 10 s catch-up cap.
+- `src/phoenix/speechBubble.ts`: `view > text` tree beside the pet (above it at the bottom placement, below it at the top), `pointerEvents: "none"`, no `onPress`. Text props are those Sunbird's own native text uses at the pin (banners.rs/tabs.rs: `text`, `color` I64, `fontSize`, `fontWeight`, `lineHeight`, `maxLines`, `ellipsize`; container `background` I64, `radius`, `padding`); every name checked in `ui-mobile/src/props.in` and added to `PROP`/`VERIFIED_PROP_NAMES`. Plain text only, control characters flattened, 160 code points max.
+- `plugin.ts`: static mode only. Triggers: `start` after load; ate → EatOk, drank → drank, wokeUp, recovered, refused feed/drink `stat-full` → Full, pet/toss → pet (all priority, still rate-limited). Asleep, incapacitated or dead → quiet and cleared. Language change swaps EN/KO pools. Disposed in `stop`. Animated mode has no bubble.
+- Setting `speech` (switch, default on) with EN/KO strings. No custom dialogue import yet (SKIN-001 format is still under review).
+
+Tests actually run (local, fake host / QuickJS; NOT device): `npm run test:all` → typecheck OK, vitest 178/178 (new `tests/client/speech.test.ts` 14 cases; QuickJS static case now expects pet + bubble, plus a speech-off case for both bundles), core 10/10; `build:plugin` 167480 bytes, `build:production` 169823 bytes. Mutation checks: showing partially typed text fails 4 tests; removing the presenter rate limit fails 1.
+
+Limitations / device gates (DEVICE-001): text node rendering inside an absolute view without a height; bubble position and width (180 pt, anchored at the pet's left edge; no screen width is known in static mode, so it may overflow on the right); taps passing through `pointerEvents: "none"`; replacement flicker. In static mode the plugin loop runs every 2 s, so a line appears up to ~2 s after it finished "typing"; the engine holds lines ≥2 s, so each line is still shown at least once.
+
+Next: device check of the bubble together with #20; custom dialogue import after the SKIN-001 format decision.

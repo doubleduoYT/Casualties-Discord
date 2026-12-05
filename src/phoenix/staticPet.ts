@@ -17,10 +17,11 @@
  */
 import type { SpriteLibrary } from "../client/sprites/library";
 import { present } from "../client/presentation/mapper";
-import { layoutStaticPose, RemountThrottle, staticPoseFor, type PlacedImage, type StaticReaction } from "../client/render/staticPose";
+import { layoutStaticPose, staticPoseFor, type RemountThrottle, type PlacedImage, type StaticReaction } from "../client/render/staticPose";
 import type { SimulationHost } from "../client/sim/simulationHost";
 import { PROP } from "./renderer";
-import type { MountNode, PhoenixApi, Remover } from "./sunbird-api";
+import { DiscreteMount, type DiscreteMountStats } from "./discreteMount";
+import type { MountNode, PhoenixApi } from "./sunbird-api";
 
 export type Placement = "bottom" | "top";
 
@@ -45,72 +46,35 @@ export interface StaticPetOptions {
   throttle?: RemountThrottle;
 }
 
-const ROOT_POLL_MS = 2000;
-const ROOT_RETRY_MIN_MS = 500;
-const ROOT_RETRY_MAX_MS = 8000;
-/** Consecutive ui.mount exceptions before giving up until the key changes. */
-const MAX_MOUNT_FAILURES = 5;
-/** Attempts to run a remover that threw before its handle is dropped. */
-const MAX_REMOVE_ATTEMPTS = 3;
-
-interface ActiveMount {
-  gen: number;
-  key: string;
-  /** Numeric root this tree was mounted under; "alias" when the host has no ui.root(). */
-  root: number | "alias";
-  remover: Remover;
-}
-
 /**
- * Lifecycle rules (codex review on PR #20, ChatGPT acceptance):
- *  - every mount gets a generation; taps from any other generation are inert;
- *    the generation is invalidated before hide, replacement, root loss, dispose;
- *  - the tree is mounted under the NUMERIC root id observed just before, not
- *    the "root" alias, so the worker cannot resolve it to a different root;
- *  - an observed null root retires the mount and waits (bounded backoff); a
- *    later root, even the same id, mounts again;
- *  - a root change marks a replacement that stays pending across throttled
- *    ticks until it is mounted;
- *  - removers that throw are retried a bounded number of times, then dropped
- *    with a log line; ui.mount failures back off and stop after a bound.
- * Sunbird queues mount and removal as separate worker jobs and acknowledges
- * neither, so a replacement is neither atomic nor guaranteed gap-free; the
- * generation guard covers the overlap.
+ * The mount lifecycle (generations, numeric root, root loss/restore, pending
+ * replacement through the throttle, bounded failure and remover handling) is
+ * DiscreteMount's; see its header for the rules from the PR #20 review.
  */
 export class StaticPetView {
   private cfg: StaticPetConfig;
-  private active: ActiveMount | null = null;
-  private nextGen = 1;
-  /** A replacement that must happen even if the key is unchanged (root changed). */
-  private forceRemount = false;
-  private retired: { remover: Remover; attempts: number }[] = [];
   private reaction: StaticReaction = null;
   private reactionUntil = 0;
-  private nextRootPoll = 0;
-  private retryAt = 0;
-  private backoff = ROOT_RETRY_MIN_MS;
-  private mountFailures = 0;
-  private failedKey: string | null = null;
-  private loggedNoRoot = false;
-  private disposed = false;
   private readonly now: () => number;
-  private readonly throttle: RemountThrottle;
-  /** Counters for tests and device logs. */
-  readonly stats = { mounts: 0, unmounts: 0, throttled: 0, rootWaits: 0, rootChanges: 0, rootLosses: 0, taps: 0, staleTaps: 0, errors: 0, mountFailures: 0, droppedRemovers: 0 };
+  private readonly slot: DiscreteMount;
 
   constructor(
-    private readonly px: PhoenixApi,
+    px: PhoenixApi,
     private readonly sim: SimulationHost,
     private readonly library: SpriteLibrary,
     private readonly opts: StaticPetOptions,
     cfg: StaticPetConfig,
   ) {
-    if (!px.ui.mount) throw new Error("Sunbird raw view tree unavailable: the plugin needs the `hooks` permission");
     this.cfg = { ...cfg };
     this.now = opts.now ?? (() => Date.now());
-    this.throttle = opts.throttle ?? new RemountThrottle();
+    this.slot = new DiscreteMount(px, { name: "static pet", now: this.now, throttle: opts.throttle });
     // No mount here: the first tick() comes after the save is loaded, so the
     // first pose is the real one rather than a fresh pet replaced a second later.
+  }
+
+  /** Counters for tests and device logs. */
+  get stats(): DiscreteMountStats {
+    return this.slot.stats;
   }
 
   get config(): Readonly<StaticPetConfig> {
@@ -118,16 +82,16 @@ export class StaticPetView {
   }
 
   get isMounted(): boolean {
-    return this.active !== null;
+    return this.slot.isMounted;
   }
 
   get currentKey(): string | null {
-    return this.active?.key ?? null;
+    return this.slot.currentKey;
   }
 
   /** Root id the live tree was mounted under (null when nothing is mounted). */
   get mountedRoot(): number | "alias" | null {
-    return this.active?.root ?? null;
+    return this.slot.mountedRoot;
   }
 
   /** The pose key the next allowed remount will draw (null = hidden). */
@@ -136,12 +100,13 @@ export class StaticPetView {
   }
 
   get hasPendingReplacement(): boolean {
-    return this.forceRemount || (this.desiredKey() !== null && this.desiredKey() !== this.currentKey);
+    const want = this.desiredKey();
+    return this.slot.forcePending || (want !== null && want !== this.currentKey);
   }
 
   /** Removers that threw and are waiting for a bounded retry. */
   get retiredCount(): number {
-    return this.retired.length;
+    return this.slot.retiredCount;
   }
 
   setConfig(patch: Partial<StaticPetConfig>) {
@@ -158,111 +123,17 @@ export class StaticPetView {
 
   /** Call from the plugin loop; cheap when nothing changed. */
   tick() {
-    if (this.disposed) return;
-    const now = this.now();
-    this.drainRetired();
-    if (this.reaction && now >= this.reactionUntil) this.reaction = null;
-    const key = this.desiredKey();
-
-    if (key === null) {
-      this.forceRemount = false;
-      this.retireActive(); // hidden: invalidate and remove
-      return;
-    }
-
-    const keyChanged = !this.active || this.active.key !== key;
-    // Poll the root on a cadence while stable; always look before (re)mounting.
-    if (!keyChanged && !this.forceRemount && now < this.nextRootPoll) return;
-    if (now < this.retryAt) return;
-    this.nextRootPoll = now + ROOT_POLL_MS;
-
-    const root = this.root();
-    if (root === null) {
-      if (this.active) {
-        // Root lost: the slot may be gone with it. Invalidate taps now and
-        // remount when a root (even the same id) is observed again.
-        this.stats.rootLosses++;
-        this.retireActive();
-        this.forceRemount = true;
-      }
-      this.waitForRoot(now);
-      return;
-    }
-    this.backoff = ROOT_RETRY_MIN_MS;
-    this.loggedNoRoot = false;
-    const parent: number | "alias" = root === undefined ? "alias" : root;
-    if (this.active && this.active.root !== parent && this.active.gen !== 0) {
-      this.stats.rootChanges++;
-      this.forceRemount = true;
-      this.invalidate(); // the old tree's taps are inert from now on
-    }
-    if (!keyChanged && !this.forceRemount) return;
-    if (this.failedKey === key && this.mountFailures >= MAX_MOUNT_FAILURES) return;
-
-    if (!this.throttle.allowed(now)) {
-      this.stats.throttled++;
-      return; // forceRemount / the key difference keep it pending for a later tick
-    }
-    this.throttle.record(now);
-    this.mount(key, parent, now);
+    if (this.slot.isDisposed) return;
+    if (this.reaction && this.now() >= this.reactionUntil) this.reaction = null;
+    this.slot.sync(this.desiredKey(), (isLive) => this.tree(isLive));
   }
 
-  /** Synchronous and idempotent; safe in onUnload. Every remover is tried once more, then dropped. */
+  /** Synchronous and idempotent; safe in onUnload. */
   dispose() {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.forceRemount = false;
-    this.retireActive();
-    for (const r of this.retired.splice(0)) {
-      try {
-        r.remover();
-        this.stats.unmounts++;
-      } catch (err) {
-        this.stats.droppedRemovers++;
-        this.px.log.warn("static pet: remover failed during dispose, dropped", String(err));
-      }
-    }
+    this.slot.dispose();
   }
 
   // ------------------------------------------------------------ internals
-
-  private isLive(gen: number): boolean {
-    return !this.disposed && this.cfg.visible && this.active !== null && this.active.gen === gen;
-  }
-
-  /** Makes the live tree's callbacks inert without removing it yet. */
-  private invalidate() {
-    if (this.active) this.active = { ...this.active, gen: 0 };
-  }
-
-  private retireActive() {
-    const a = this.active;
-    this.active = null;
-    if (a) this.remove(a.remover);
-  }
-
-  private waitForRoot(now: number) {
-    // Sunbird's open_mount would drop a mount without a root silently; wait instead.
-    this.stats.rootWaits++;
-    this.retryAt = now + this.backoff;
-    this.backoff = Math.min(ROOT_RETRY_MAX_MS, this.backoff * 2);
-    if (!this.loggedNoRoot) {
-      this.loggedNoRoot = true;
-      this.px.log.info("[device-validation] static pet: root not ready, retrying");
-    }
-  }
-
-  /** `undefined` when the host has no `ui.root` (cannot check). */
-  private root(): number | null | undefined {
-    const fn = this.px.ui.root;
-    if (typeof fn !== "function") return undefined;
-    try {
-      const r = fn();
-      return typeof r === "number" && Number.isFinite(r) ? r : null;
-    } catch {
-      return null;
-    }
-  }
 
   private desiredKey(): string | null {
     const c = this.cfg;
@@ -271,7 +142,7 @@ export class StaticPetView {
     return [pose.clip, pose.frame, pose.face, pose.opacity, c.palette, Math.round(c.size), Math.round(c.opacity * 100), c.placement, Math.round(c.edgeOffset), Math.round(c.x)].join("|");
   }
 
-  private tree(gen: number): MountNode {
+  private tree(isLive: () => boolean): MountNode {
     const c = this.cfg;
     const pose = staticPoseFor(present(this.sim.snapshot()), this.reaction);
     const set = this.library.get({ palette: c.palette });
@@ -326,7 +197,7 @@ export class StaticPetView {
       // removal is not atomic with a new mount. Only the live generation of a
       // visible, non-disposed pet may act; any older callback is inert.
       onPress: () => {
-        if (!this.isLive(gen)) {
+        if (!isLive() || !this.cfg.visible) {
           this.stats.staleTaps++;
           return;
         }
@@ -334,63 +205,5 @@ export class StaticPetView {
         this.opts.onTap();
       },
     };
-  }
-
-  private mount(key: string, parent: number | "alias", now: number) {
-    const old = this.active;
-    this.active = null; // old generation is inert before the new mount is queued
-    const gen = this.nextGen++;
-    let remover: Remover;
-    try {
-      remover = this.px.ui.mount!(parent === "alias" ? "root" : parent, this.tree(gen));
-    } catch (err) {
-      this.stats.errors++;
-      this.stats.mountFailures++;
-      this.mountFailures = this.failedKey === key ? this.mountFailures + 1 : 1;
-      this.failedKey = key;
-      this.retryAt = now + Math.min(ROOT_RETRY_MAX_MS, ROOT_RETRY_MIN_MS * 2 ** this.mountFailures);
-      this.px.log.error("static pet mount failed", String(err));
-      if (old) this.remove(old.remover); // never leave a stale tree behind
-      this.forceRemount = true;
-      if (this.mountFailures >= MAX_MOUNT_FAILURES) this.px.log.warn(`static pet: ${MAX_MOUNT_FAILURES} mount failures, waiting for a state change`);
-      return;
-    }
-    this.active = { gen, key, root: parent, remover };
-    this.forceRemount = false;
-    this.mountFailures = 0;
-    this.failedKey = null;
-    this.stats.mounts++;
-    // Create, then queue removal of the previous tree. The two worker jobs are
-    // ordered but not atomic; a short overlap or gap is possible and the old
-    // tree's taps are already inert.
-    if (old) this.remove(old.remover);
-  }
-
-  private remove(r: Remover) {
-    try {
-      r();
-      this.stats.unmounts++;
-    } catch (err) {
-      this.stats.errors++;
-      this.retired.push({ remover: r, attempts: 1 });
-      this.px.log.warn("static pet unmount failed, will retry", String(err));
-    }
-  }
-
-  private drainRetired() {
-    if (this.retired.length === 0) return;
-    const keep: { remover: Remover; attempts: number }[] = [];
-    for (const r of this.retired) {
-      try {
-        r.remover();
-        this.stats.unmounts++;
-      } catch (err) {
-        if (r.attempts + 1 >= MAX_REMOVE_ATTEMPTS) {
-          this.stats.droppedRemovers++;
-          this.px.log.error(`static pet: remover failed ${MAX_REMOVE_ATTEMPTS} times, dropped`, String(err));
-        } else keep.push({ remover: r.remover, attempts: r.attempts + 1 });
-      }
-    }
-    this.retired = keep;
   }
 }

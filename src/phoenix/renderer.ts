@@ -55,6 +55,20 @@ export const PROP = {
   hitSlop: "hitSlop",
   /** ARGB colour; Sunbird's own settings cards send it as an I64 (settings/cards.rs). */
   background: "background",
+  // DIALOGUE-001 speech bubble: the props Sunbird's own native text and cards
+  // use at the pin (runtime-mobile patches/banners.rs, patches/tabs.rs); every
+  // name is in ui-mobile/src/props.in. Rendering is NOT device-verified.
+  text: "text",
+  /** ARGB text colour, I64 like banners.rs. */
+  color: "color",
+  fontSize: "fontSize",
+  fontWeight: "fontWeight",
+  lineHeight: "lineHeight",
+  maxLines: "maxLines",
+  ellipsize: "ellipsize",
+  radius: "radius",
+  /** `[left, top, right, bottom]` or a number (wire.rs parse_rect). */
+  padding: "padding",
 } as const;
 
 export const VERIFIED_PROP_NAMES: ReadonlySet<string> = new Set(Object.values(PROP));

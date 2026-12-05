@@ -204,8 +204,11 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     try {
       frames(40);
       expect(run("__stats.errors")).toEqual([]);
-      expect(run("__stats.mounts")).toBe(1); // nothing changed, so exactly one mount
-      expect(run("__nodes()")).toBe(5); // container + body clip + body image + face clip + face image
+      // One pet tree (nothing changed) + one speech bubble for the complete "start" line (DIALOGUE-001).
+      expect(run("__stats.mounts")).toBe(2);
+      expect(run("__nodes()")).toBe(7); // pet: container + 2×(clip + image); bubble: view + text
+      const bubbleText = run(`(function(){var t=null; __nodesProps().forEach(function(p){ if (typeof p.text === "string") t = p.text; }); return t;})()`);
+      expect(bubbleText).toBe("Oh, hello there!"); // whole line in one mount, never a partially typed prefix
       expect(run("__stats.updates")).toBe(0); // no node ids are ever needed
       const hidden = run(`(function(){var h=0; __nodesProps().forEach(function(p){ if (p.hidden === true) h++; }); return h;})()`);
       expect(hidden).toBe(0);
@@ -213,6 +216,21 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
       expect(run(`__press("cdx.")`)).toBe(1);
       pump();
       expect(run("__chooseCalls")).toBe(1);
+      run("__unload()");
+      pump();
+      expect(run("__nodes()")).toBe(0);
+    } finally {
+      vm.dispose();
+    }
+  }, 30_000);
+
+  it("[static mode, speech off] mounts only the pet; no bubble, no text node", async () => {
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { speech: false });
+    try {
+      frames(40);
+      expect(run("__stats.errors")).toEqual([]);
+      expect(run("__stats.mounts")).toBe(1);
+      expect(run("__nodes()")).toBe(5);
       run("__unload()");
       pump();
       expect(run("__nodes()")).toBe(0);

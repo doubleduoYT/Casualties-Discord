@@ -101,5 +101,7 @@
   "settings.placement": "Pet placement",
   "settings.placement.desc": "Where the still pet sits. If you can't see it at the bottom, try the top.",
   "settings.placement.bottom": "Bottom",
-  "settings.placement.top": "Top"
+  "settings.placement.top": "Top",
+  "settings.speech": "Pet speech",
+  "settings.speech.desc": "Short local speech bubbles next to the still pet. Never sent to chat."
 }
