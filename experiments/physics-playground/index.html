@@ -13,6 +13,9 @@ h1 { margin:0 0 6px; letter-spacing:-.045em; font-size:clamp(28px,5vw,54px); }
 p { color:#aabbb7; margin:0 0 18px; }
 .workspace { display:grid; grid-template-columns:minmax(0,1fr) 265px; gap:16px; }
 .stage, aside { background:#172128; border:1px solid #35454c; border-radius:14px; overflow:hidden; }
+.viewport { position:relative; }
+.startup { position:absolute; inset:0; display:grid; place-items:center; padding:24px; background:#172128; color:#dcece5; text-align:center; }
+.startup[hidden] { display:none; }
 canvas { display:block; width:100%; height:clamp(240px,55vw,495px); touch-action:none; cursor:grab; }
 canvas:active { cursor:grabbing; }
 aside, .stats { padding:14px; }
@@ -39,9 +42,12 @@ dd { margin:3px 0 0; font-weight:600; }
 <p>Drag the character and release to throw. Launch uses the velocity controls below.</p>
 <div class="workspace">
 <section class="stage" aria-label="Physics stage">
+<div class="viewport">
 <canvas id="stage" aria-label="Procedural articulated character"></canvas>
+<div class="startup" id="startup" role="status">If this message stays visible, extract the HTML and open it directly in Chrome or Firefox. File and in-app previews may block JavaScript.</div>
+</div>
 <dl class="stats">
-<div><dt>Mode</dt><dd id="mode"></dd></div>
+<div><dt>Mode</dt><dd id="mode">Waiting for JavaScript</dd></div>
 <div><dt>Settlement</dt><dd id="settlement"></dd></div>
 <div><dt>Solver / frame</dt><dd id="timing"></dd></div>
 <div><dt>Anchor residual</dt><dd id="anchor"></dd></div>
@@ -67,6 +73,15 @@ dd { margin:3px 0 0; font-weight:600; }
 </aside>
 </div>
 </main>
+<script>
+window.addEventListener("error", function (event) {
+  var startup = document.getElementById("startup");
+  if (startup.hidden) return;
+  document.getElementById("mode").textContent = "Startup failed";
+  startup.textContent = "The playground could not start. Open the extracted HTML in an updated browser. " +
+    (event.message || "Unknown JavaScript error.");
+});
+</script>
 <!-- playground-bundle -->
 </body>
 </html>

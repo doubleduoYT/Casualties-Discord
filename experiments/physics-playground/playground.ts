@@ -31,7 +31,7 @@ const stats = Object.fromEntries(["mode", "settlement", "timing", "anchor", "ang
 const camera = { x: 0, y: 0 };
 let name: PoseName | null = "stand";
 let lastFrame = performance.now();
-let lastStats = 0;
+let lastStats = Number.NEGATIVE_INFINITY;
 let solverMs = 0;
 let view = { x: 0, floor: 0, scale: 1 };
 let drag: {
@@ -229,5 +229,6 @@ function tick(now: number) {
     stats.handoff.textContent = physics.lastHandoff ?? "—";
   }
   requestAnimationFrame(tick);
+  if (canvas.clientWidth && canvas.clientHeight) element("startup").hidden = true;
 }
-requestAnimationFrame(tick);
+tick(lastFrame);

@@ -16,3 +16,5 @@ Stand, Rest and Sleep select kinematic poses. Drag on the body and release to th
 ## Download a CI build
 
 In GitHub Actions, open a successful **Verify physics playground** run and download the `physics-playground-<commit>` artifact. Extract `physics-playground.html` from the ZIP and open it in your browser. GitHub requires access to the repository and retains the artifact for 30 days. To check the same TypeScript project locally, run `npx --no-install tsc -p experiments/physics-playground/tsconfig.json`.
+
+If Android shows the page layout without a character and the stage says to open it in a browser, the file preview may be blocking scripts. Extract the HTML before opening it directly in Chrome or Firefox, or load the same file from a trusted HTTP server. A separate startup error appears if the browser runs JavaScript but initialization fails.
