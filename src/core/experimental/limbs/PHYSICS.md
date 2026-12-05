@@ -29,3 +29,13 @@ The stabilization sweep settled all 45 cases with exact replay and zero numerica
 The post-stabilization QuickJS rerun on the same reported CPU model measured 27.039 ms median batch and 32.301 ms p95 batch, corresponding to 0.4507 and 0.5384 ms/substep, respectively. The p95 batch average was 2.1534 ms per four-step update. These cloud measurements exceeded the provisional numeric budgets below.
 
 Provisional Android targets remain ≤0.5 ms p95 per substep, ≤2 ms p95 per four-step update, and no sustained heap growth in a 10-minute soak. Android, host rendering time, individual-step percentiles, and the memory soak are unmeasured. Claude can review snapshot publication and mode handoff separately. Continuous or discrete native presentation is outside LIMB-002.
+
+### Exact trigonometry reuse after PR #30
+
+The wall-clock regression was variable: a fresh uninstrumented baseline produced 0.4762 ms/substep at the p95 batch versus the earlier 0.5384. Separate QuickJS instrumentation of 35 fixture runs (including warmups) counted 126,000 joint solves, 8,400 floor projections and 2,170 residual measurements. Sum of coarse, instrumented Date.now intervals was 925 ms, 171 ms and 99 ms respectively. These intervals include instrumentation overhead and are useful for ranking only.
+
+The solver now computes sine and cosine once per body within each constraint axis, then recomputes for the next axis after angles have changed. Residual measurement also reuses values within each joint. Floor projection already computes one sine and cosine per part and pass. It remains unchanged. Instrumented sine and cosine counts each fell from 1,273,680 to 704,580 (44.7%). Iteration count, position/angle correction order, and settlement criteria are unchanged.
+
+A fresh uninstrumented optimized run measured 0.4089 ms/substep median batch average, 0.4524 ms/substep p95 batch average and 1.8097 ms per four-step update at that batch. In three additional interleaved baseline/optimized runs on the shared Linux x64 host while tests were running, median-batch averages ranged 0.371–0.482 baseline and 0.351–0.384 optimized. Their p95-batch averages ranged 0.541–0.733 baseline and 0.572–0.799 optimized. The tails overlap and do not establish a p95 improvement. Android timings and memory targets remain unverified.
+
+A temporary standalone QuickJS differential harness compared the merged and optimized solvers across all 45 launch cases. Every output pose and velocity element (including signed zero), residual, mode, settlement, reset count and recovery handoff matched at each of 8,559 ticks. The committed replay sweep also validates settled poses and equivalent time partitions. The existing explicit airborne timeout test remains active.
