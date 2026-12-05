@@ -24,7 +24,7 @@ test("queue acknowledgment precedes dispatch and does not mutate the visible sna
   assert.equal(completed, false);
   assert.deepEqual(hand(host, owner, handle), {});
   input.transforms[0].translateX = 99;
-  assert.equal(host.dispatch(owner, handle), true);
+  assert.equal(host.dispatch(owner, handle, 1), true);
   assert.equal(await reply.application, "applied");
   assert.deepEqual([...host.snapshot(owner, handle)], [
     ["hand", { translateX: 20 }], ["foot", { rotation: 5 }],
@@ -37,9 +37,9 @@ test("ownership and handle identity are scoped to one plugin connection", async 
   assert.equal(host.enqueue(other, handle, batch(handle, 1)).status, "closed");
   assert.equal(host.enqueue(owner, { ...handle }, batch(handle, 1)).status, "closed");
   const queued = host.enqueue(owner, handle, batch(handle, 1));
-  assert.equal(host.dispatch(other, handle), false);
+  assert.equal(host.dispatch(other, handle, 1), false);
   host.remove(other, handle);
-  host.dispatch(owner, handle);
+  host.dispatch(owner, handle, 1);
   assert.equal(await queued.application, "applied");
   assert.deepEqual(hand(host, other, foreign), {});
 });
@@ -53,7 +53,7 @@ test("root removal drops pending work and numeric ID reuse creates a fresh gener
   const next = host.mount(owner, ["hand"]);
   assert.notEqual(next.generation, handle.generation);
   assert.equal(await queued.application, "stale");
-  assert.equal(host.dispatch(owner, handle), false);
+  assert.equal(host.dispatch(owner, handle, 1), false);
   assert.equal(host.enqueue(owner, next, batch(handle, 2)).status, "stale");
   assert.deepEqual(hand(host, owner, next), {});
 });
@@ -63,10 +63,10 @@ test("one in-flight batch, increasing sequences, retry of busy and no replay", a
   const first = host.enqueue(owner, handle, batch(handle, 1));
   assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "busy");
   assert.equal(host.enqueue(owner, handle, batch(handle, 1)).status, "invalid");
-  host.dispatch(owner, handle);
+  host.dispatch(owner, handle, 1);
   assert.equal(await first.application, "applied");
   const next = host.enqueue(owner, handle, batch(handle, 4));
-  host.dispatch(owner, handle);
+  host.dispatch(owner, handle, 4);
   assert.equal(await next.application, "applied");
   for (const old of [1, 3, 4, NaN, Infinity, 4.5]) {
     assert.equal(host.enqueue(owner, handle, batch(handle, old)).status, "invalid");
@@ -90,11 +90,11 @@ test("invalid batches are atomic and do not consume sequences", async () => {
   ]) {
     const transforms = [{ key: "hand", translateX: 90 }, invalid];
     assert.equal(host.enqueue(owner, handle, batch(handle, 1, transforms)).status, "invalid");
-    assert.equal(host.dispatch(owner, handle), false);
+    assert.equal(host.dispatch(owner, handle, 1), false);
     assert.deepEqual(hand(host, owner, handle), {});
   }
   const valid = host.enqueue(owner, handle, batch(handle, 1));
-  host.dispatch(owner, handle);
+  host.dispatch(owner, handle, 1);
   assert.equal(await valid.application, "applied");
 });
 
@@ -113,6 +113,100 @@ test("idempotent removal and unload cancel queued work, with isolation of other 
   assert.equal(await unloaded.application, "closed");
   assert.equal(host.snapshot(owner, sibling), null);
   assert.equal(host.mount(owner, ["hand"]), null);
-  host.dispatch(other, otherMount);
+  host.dispatch(other, otherMount, 1);
   assert.equal(await unaffected.application, "applied");
+});
+
+test("pending creation is invisible and cannot resurrect after remove, root loss or unload", async () => {
+  const { host, owner } = setup();
+  for (const reason of ["remove", "root", "unload"]) {
+    const connection = reason === "unload" ? host.connect() : owner;
+    const request = host.queueMount(connection, ["hand"]);
+    assert.equal(request.status, "queued");
+    assert.equal(host.snapshot(connection, request.handle), null);
+    assert.equal(host.enqueue(connection, request.handle, batch(request.handle, 1)).status, "busy");
+    if (reason === "remove") host.remove(connection, request.handle);
+    if (reason === "root") host.replaceRoot(1);
+    if (reason === "unload") host.unload(connection);
+    assert.equal(await request.application, reason === "root" ? "stale" : "closed");
+    assert.equal(host.dispatchMount(connection, request.handle), false);
+    assert.equal(host.snapshot(connection, request.handle), null);
+  }
+  const fresh = host.queueMount(owner, ["hand"]);
+  assert.equal(host.dispatchMount(owner, fresh.handle), true);
+  assert.equal(await fresh.application, "applied");
+  assert.deepEqual(hand(host, owner, fresh.handle), {});
+});
+
+test("acknowledgments time out at the deadline and release bounded queue capacity", async () => {
+  const host = new MockMountedSubtreeHost();
+  const owner = host.connect();
+  host.replaceRoot(1);
+  const requests = Array.from({ length: 8 }, () => host.queueMount(owner, ["hand"]));
+  assert.ok(requests.every(request => request.status === "queued"));
+  assert.equal(host.queueMount(owner, ["hand"]).status, "busy");
+  let completed = false;
+  requests[0].application.then(() => { completed = true; });
+  host.advanceClock(7);
+  await Promise.resolve();
+  assert.equal(completed, false);
+  host.advanceClock(1);
+  assert.deepEqual(await Promise.all(requests.map(request => request.application)), Array(8).fill("timed-out"));
+  assert.ok(requests.every(request => !host.dispatchMount(owner, request.handle)));
+
+  const handle = host.mount(owner, ["hand"]);
+  const queued = host.enqueue(owner, handle, batch(handle, 1));
+  host.advanceClock(8);
+  assert.equal(await queued.application, "timed-out");
+  assert.equal(host.dispatch(owner, handle, 1), false);
+  assert.deepEqual(hand(host, owner, handle), {});
+  assert.equal(host.enqueue(owner, handle, batch(handle, 1)).status, "invalid");
+  const next = host.enqueue(owner, handle, batch(handle, 2));
+  assert.equal(host.dispatch(owner, handle, 2), true);
+  assert.equal(await next.application, "applied");
+});
+
+test("repeated reload, root recreation and remove restore capacity and settle every receipt", async () => {
+  const host = new MockMountedSubtreeHost();
+  for (let iteration = 0; iteration < 32; iteration++) {
+    host.replaceRoot(11);
+    const owner = host.connect();
+    const mounts = Array.from({ length: 8 }, () => host.queueMount(owner, ["hand"]));
+    assert.ok(mounts.every(request => request.status === "queued"));
+    const [first, second] = mounts;
+    assert.equal(host.dispatchMount(owner, first.handle), true);
+    const update = host.enqueue(owner, first.handle, batch(first.handle, 1));
+    assert.equal(update.status, "queued");
+    host.remove(owner, second.handle);
+    host.remove(owner, second.handle);
+    const expected = iteration % 2 ? "closed" : "stale";
+    if (expected === "stale") host.replaceRoot(null);
+    host.unload(owner);
+    host.unload(owner);
+    assert.equal(await first.application, "applied");
+    assert.equal(await second.application, "closed");
+    assert.equal(await update.application, expected);
+    assert.deepEqual(await Promise.all(mounts.slice(2).map(request => request.application)), Array(6).fill(expected));
+    assert.equal(host.dispatch(owner, first.handle, 1), false);
+    assert.equal(host.snapshot(owner, first.handle), null);
+  }
+});
+
+test("late dispatch for an expired sequence cannot apply or acknowledge its replacement", async () => {
+  const { host, owner, handle } = setup();
+  const expired = host.enqueue(owner, handle, batch(handle, 1));
+  host.advanceClock(8);
+  assert.equal(await expired.application, "timed-out");
+
+  const newer = host.enqueue(owner, handle, batch(handle, 2));
+  let outcome;
+  newer.application.then(value => { outcome = value; });
+  assert.equal(host.dispatch(owner, handle, 1), false);
+  assert.deepEqual(hand(host, owner, handle), {});
+  await Promise.resolve();
+  assert.equal(outcome, undefined);
+  assert.equal(host.dispatch(owner, handle, 2), true);
+  assert.equal(await newer.application, "applied");
+  assert.deepEqual(hand(host, owner, handle), { translateX: 2 });
+  assert.equal(host.dispatch(owner, handle, 2), false);
 });

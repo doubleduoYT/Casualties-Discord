@@ -1,11 +1,21 @@
 const transformLimits = new Map([["translateX", 100_000], ["translateY", 100_000], ["rotation", 360]]);
 const keyPattern = /^[A-Za-z0-9_.-]{1,48}$/;
 const maxBatch = 32;
+// Provisional mock limits. Clock units are host ticks, independent of solver ticks.
+const maxMountsPerOwner = 8;
+const acknowledgmentTicks = 8;
+
+function acknowledgment(deadline) {
+  let finish;
+  const application = new Promise(resolve => { finish = resolve; });
+  return { application, finish, deadline };
+}
 
 /** In-memory contract model. One call to dispatch represents the native host accepting one batch. */
 export class MockMountedSubtreeHost {
   #root;
   #generation = 0;
+  #tick = 0;
   #owners = new Set();
   #mounts = new Map();
 
@@ -22,19 +32,57 @@ export class MockMountedSubtreeHost {
   }
 
   mount(owner, keys) {
-    if (!this.#owners.has(owner) || !this.#root) return null;
-    if (!Array.isArray(keys) || keys.length === 0 || keys.length > 128) return null;
+    const request = this.queueMount(owner, keys);
+    if (request.status !== "queued") return null;
+    this.dispatchMount(owner, request.handle);
+    return request.handle;
+  }
+
+  queueMount(owner, keys) {
+    if (!this.#owners.has(owner) || !this.#root) return { status: "closed" };
+    if (!Array.isArray(keys) || keys.length === 0 || keys.length > 128) return { status: "invalid" };
     const unique = new Set(keys);
-    if (unique.size !== keys.length) return null;
+    if (unique.size !== keys.length) return { status: "invalid" };
     for (const key of unique) {
-      if (typeof key !== "string" || !keyPattern.test(key)) return null;
+      if (typeof key !== "string" || !keyPattern.test(key)) return { status: "invalid" };
     }
+    let mountsForOwner = 0;
+    for (const record of this.#mounts.values()) {
+      if (record.owner === owner) mountsForOwner++;
+    }
+    if (mountsForOwner >= maxMountsPerOwner) return { status: "busy" };
     const handle = Object.freeze({ generation: ++this.#generation });
+    const creation = acknowledgment(this.#tick + acknowledgmentTicks);
     this.#mounts.set(handle, {
-      owner, root: this.#root, sequence: 0, pending: null,
+      owner, root: this.#root, sequence: 0, pending: null, creation,
       transforms: new Map(Array.from(unique, key => [key, {}])),
     });
-    return handle;
+    return { status: "queued", handle, application: creation.application };
+  }
+
+  dispatchMount(owner, handle) {
+    const record = this.#owned(owner, handle);
+    if (!record?.creation) return false;
+    const { finish } = record.creation;
+    record.creation = null;
+    finish("applied");
+    return true;
+  }
+
+  // Drive this clock from a test. An expired write can never mutate a snapshot.
+  advanceClock(ticks) {
+    if (!Number.isSafeInteger(ticks) || ticks < 0
+      || !Number.isSafeInteger(this.#tick + ticks + acknowledgmentTicks)) throw new RangeError("Invalid host ticks");
+    this.#tick += ticks;
+    for (const [handle, record] of this.#mounts) {
+      if (record.creation && record.creation.deadline <= this.#tick) {
+        this.#close(record, "timed-out");
+        this.#mounts.delete(handle);
+      } else if (record.pending && record.pending.deadline <= this.#tick) {
+        record.pending.finish("timed-out");
+        record.pending = null;
+      }
+    }
   }
 
   enqueue(owner, handle, batch) {
@@ -43,20 +91,19 @@ export class MockMountedSubtreeHost {
     if (!batch || batch.generation !== handle.generation || record.root !== this.#root) return { status: "stale" };
     const { sequence, transforms } = batch;
     if (!Number.isSafeInteger(sequence) || sequence <= record.sequence) return { status: "invalid" };
-    if (record.pending) return { status: "busy" };
+    if (record.creation || record.pending) return { status: "busy" };
     const patches = this.#validate(record, transforms);
     if (!patches) return { status: "invalid" };
 
-    let finish;
-    const application = new Promise(resolve => { finish = resolve; });
+    const pending = acknowledgment(this.#tick + acknowledgmentTicks);
     record.sequence = sequence;
-    record.pending = { patches, finish };
-    return { status: "queued", application };
+    record.pending = { sequence, patches, ...pending };
+    return { status: "queued", application: pending.application };
   }
 
-  dispatch(owner, handle) {
+  dispatch(owner, handle, sequence) {
     const record = this.#owned(owner, handle);
-    if (!record || !record.pending) return false;
+    if (!record?.pending || record.pending.sequence !== sequence) return false;
     const { patches, finish } = record.pending;
     record.pending = null;
     for (const [key, delta] of patches) {
@@ -68,7 +115,7 @@ export class MockMountedSubtreeHost {
 
   snapshot(owner, handle) {
     const record = this.#owned(owner, handle);
-    return record ? new Map(Array.from(record.transforms, ([key, props]) => [key, { ...props }])) : null;
+    return record && !record.creation ? new Map(Array.from(record.transforms, ([key, props]) => [key, { ...props }])) : null;
   }
 
   remove(owner, handle) {
@@ -94,7 +141,9 @@ export class MockMountedSubtreeHost {
   }
 
   #close(record, status) {
+    record.creation?.finish(status);
     record.pending?.finish(status);
+    record.creation = null;
     record.pending = null;
     record.transforms.clear();
   }
