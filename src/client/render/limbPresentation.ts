@@ -54,6 +54,26 @@ export const POSE_STRIDE = 3;
 
 export type Facing = "right" | "left";
 
+/**
+ * Accepted input ranges (Codex review at 74618a2: finite inputs could still
+ * overflow on projection, e.g. pxPerUnit = Number.MAX_VALUE). Within these,
+ * every projected field is finite and |cx|, |cy| ≤ maxAbsOrigin +
+ * maxPxPerUnit · maxAbsPoseCoord ≈ 1.4e7 points. Out-of-range input throws
+ * before anything is written.
+ */
+export const PRESENT_LIMITS = Object.freeze({
+  /** Points per body height (pet size); far above any on-screen size. */
+  maxPxPerUnit: 4096,
+  /** Screen origin magnitude, points. */
+  maxAbsOrigin: 1e6,
+  /** Pose x/y magnitude, body-height units. */
+  maxAbsPoseCoord: 1e3,
+  /** Pose angle magnitude, radians (the solver is expected to wrap). */
+  maxAbsAngle: 1e3,
+  /** Part length/width, body-height units. */
+  maxPartSize: 10,
+});
+
 export interface PresentOptions {
   facing: Facing;
   /** Points per body-height unit (e.g. the pet size setting). */
@@ -85,6 +105,9 @@ export interface DrawItem {
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
+
+/** Finite and |v| ≤ max (NaN and ±Infinity fail). */
+const inRange = (v: number, max: number): boolean => Number.isFinite(v) && Math.abs(v) <= max;
 
 type Side = "left" | "right";
 const ARM = ["UpperArm", "Forearm", "Hand"] as const;
@@ -134,11 +157,20 @@ export function isFar(id: PartId, facing: Facing): boolean {
 export function presentPose(rig: RigView, pose: Float32Array, o: PresentOptions, out: DrawItem[] = []): DrawItem[] {
   const n = rig.parts.length;
   if (pose.length !== n * POSE_STRIDE) throw new RangeError("Pose buffer does not match the rig");
-  if (!Number.isFinite(o.pxPerUnit) || o.pxPerUnit <= 0) throw new RangeError("Invalid scale");
-  if (!Number.isFinite(o.originX) || !Number.isFinite(o.originY)) throw new RangeError("Invalid origin");
+  const L = PRESENT_LIMITS;
+  if (!inRange(o.pxPerUnit, L.maxPxPerUnit) || o.pxPerUnit <= 0) throw new RangeError("Invalid scale");
+  if (!inRange(o.originX, L.maxAbsOrigin) || !inRange(o.originY, L.maxAbsOrigin)) throw new RangeError("Invalid origin");
   if (o.facing !== "right" && o.facing !== "left") throw new RangeError("Invalid facing");
-  // Validate the whole buffer before writing, so a bad pose never half-updates `out`.
-  for (let k = 0; k < pose.length; k++) if (!Number.isFinite(pose[k])) throw new RangeError("Non-finite pose value");
+  // Validate everything before writing, so bad input never half-updates `out`.
+  for (let i = 0; i < n; i++) {
+    const k = i * POSE_STRIDE;
+    if (!inRange(pose[k], L.maxAbsPoseCoord) || !inRange(pose[k + 1], L.maxAbsPoseCoord)) throw new RangeError("Pose position out of range");
+    if (!inRange(pose[k + 2], L.maxAbsAngle)) throw new RangeError("Pose angle out of range");
+    const part = rig.parts[i];
+    if (!inRange(part.length, L.maxPartSize) || !inRange(part.width, L.maxPartSize)) throw new RangeError("Part size out of range");
+    const a = part.joint ? part.joint.childAnchor : null;
+    if (a && (!inRange(a[0], L.maxPartSize) || !inRange(a[1], L.maxPartSize))) throw new RangeError("Anchor out of range");
+  }
   const s = o.pxPerUnit;
   const m = o.facing === "left" ? -1 : 1;
   if (out.length !== n) out.length = n;

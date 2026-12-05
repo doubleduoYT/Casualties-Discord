@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { anatomicalRig, createRig, KinematicModel, PART_IDS, POSE_STRIDE as CORE_STRIDE, type PartId, type PoseName } from "../../src/core/experimental/limbs";
-import { layerOf, layerOrder, lowestPoint, POSE_STRIDE, presentPose, screenPointOf, type DrawItem, type Facing, type RigView } from "../../src/client/render/limbPresentation";
+import { layerOf, PRESENT_LIMITS, layerOrder, lowestPoint, POSE_STRIDE, presentPose, screenPointOf, type DrawItem, type Facing, type RigView } from "../../src/client/render/limbPresentation";
 
 const S = 120; // points per body height
 const O = { originX: 200, originY: 300 };
@@ -169,6 +169,30 @@ describe("limb presentation adapter (pure)", () => {
     bad[7] = Number.POSITIVE_INFINITY;
     expect(() => presentPose(model.rig, bad, { facing: "right", pxPerUnit: S, ...O }, good)).toThrow(RangeError);
     expect(good.map((it) => ({ ...it }))).toEqual(before); // nothing half-written
+  });
+
+  it("rejects finite inputs that would overflow on projection, leaving a valid previous result untouched", () => {
+    const model = new KinematicModel();
+    const opts = { facing: "right" as Facing, pxPerUnit: S, ...O };
+    const good = presentPose(model.rig, model.pose("stand"), opts);
+    const before = good.map((it) => ({ ...it }));
+    const poke = (p: Float32Array, k: number, v: number) => ((p[k] = v), p); // core forward() bounds its own root
+    // Codex repro at 74618a2: root x = 2, origin 0, pxPerUnit = MAX_VALUE gave cx = Infinity.
+    const far = model.forward({}, { x: 2, y: 0, angle: 0 });
+    const cases: [Float32Array, Partial<typeof opts>][] = [
+      [far, { pxPerUnit: Number.MAX_VALUE, originX: 0, originY: 0 }],
+      [far, { pxPerUnit: PRESENT_LIMITS.maxPxPerUnit + 1 }],
+      [far, { originX: -(PRESENT_LIMITS.maxAbsOrigin * 2) }],
+      [poke(model.pose("stand"), 0, PRESENT_LIMITS.maxAbsPoseCoord * 2), {}],
+      [poke(model.pose("stand"), 2, PRESENT_LIMITS.maxAbsAngle * 2), {}],
+    ];
+    for (const [pose, o] of cases) {
+      expect(() => presentPose(model.rig, pose, { ...opts, ...o }, good)).toThrow(RangeError);
+      expect(good.map((it) => ({ ...it }))).toEqual(before);
+    }
+    // At the limits every projected field stays finite.
+    const edge = presentPose(model.rig, far, { facing: "left", pxPerUnit: PRESENT_LIMITS.maxPxPerUnit, originX: PRESENT_LIMITS.maxAbsOrigin, originY: -PRESENT_LIMITS.maxAbsOrigin });
+    for (const it of edge) for (const v of [it.cx, it.cy, it.w, it.h, it.rotationDeg, it.pivotX, it.pivotY]) expect(Number.isFinite(v)).toBe(true);
   });
 
   it("grounds every canonical pose on the floor line and normalises standing height to 1 unit", () => {
