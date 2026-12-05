@@ -238,3 +238,157 @@ describe("plugin in the default static mode (fake host, sunbird mode)", () => {
     h.stop();
   });
 });
+
+describe("StaticPetView lifecycle (codex review on PR #20, ChatGPT acceptance)", () => {
+  it("a tap callback captured before hide is inert afterwards", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const before = s.fake.pressHandlers.at(-1)!;
+    s.view.setConfig({ visible: false });
+    before();
+    expect(s.taps()).toBe(0);
+    expect(s.view.stats.staleTaps).toBe(1);
+  });
+
+  it("the previous tree's callback is inert after a replacement; the new one works", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const old = s.fake.pressHandlers.at(-1)!;
+    s.sim.dispatch({ type: "rest" });
+    s.advance(1500);
+    expect(s.view.stats.mounts).toBe(2);
+    old();
+    expect(s.taps()).toBe(0);
+    s.fake.pressHandlers.at(-1)!();
+    expect(s.taps()).toBe(1);
+  });
+
+  it("callbacks are inert after dispose", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const h = s.fake.pressHandlers.at(-1)!;
+    s.view.dispose();
+    h();
+    expect(s.taps()).toBe(0);
+  });
+
+  it("mounts under the observed numeric root id, never the alias, when ui.root exists", () => {
+    const s = setup();
+    const parents: unknown[] = [];
+    const real = s.fake.px.ui.mount!;
+    s.fake.px.ui.mount = ((parent: number | "root", node: never) => {
+      parents.push(parent);
+      return real(parent, node);
+    }) as typeof real;
+    s.view.setConfig({ size: 90 });
+    s.advance(1500);
+    expect(parents).toEqual([1]);
+    expect(s.view.mountedRoot).toBe(1);
+  });
+
+  it("root loss retires the tree and makes its taps inert; null -> the same root id mounts again", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const h = s.fake.pressHandlers.at(-1)!;
+    s.fake.setRootReady(false);
+    s.advance(2100); // next root poll observes null
+    expect(s.view.stats.rootLosses).toBe(1);
+    expect(s.view.isMounted).toBe(false);
+    expect(s.fake.mountedNodes()).toHaveLength(0);
+    h();
+    expect(s.taps()).toBe(0);
+    for (let i = 0; i < 30; i++) s.advance(500);
+    expect(s.view.isMounted).toBe(false); // still no root: waits, does not mount blindly
+    s.fake.setRootReady(true); // same id (1) comes back
+    for (let i = 0; i < 20; i++) s.advance(500);
+    expect(s.view.isMounted).toBe(true);
+    expect(s.view.mountedRoot).toBe(1);
+    expect(s.fake.mountedNodes()).toHaveLength(5);
+    s.fake.pressHandlers.at(-1)!();
+    expect(s.taps()).toBe(1);
+  });
+
+  it("a root switch between the check and the worker job is repaired by the next poll", () => {
+    const s = setup({}, { rootReady: true });
+    // view.tick() in setup already queued a mount under root 1; the host switches before the worker runs it.
+    s.fake.replaceRoot(2);
+    s.fake.flushMounts();
+    expect(s.fake.hostLog).toEqual([expect.stringMatching(/parent 1 not found/)]);
+    expect(s.fake.mountedNodes()).toHaveLength(0);
+    s.advance(2100);
+    expect(s.view.stats.rootChanges).toBe(1);
+    expect(s.view.mountedRoot).toBe(2);
+    expect(s.fake.mountedNodes()).toHaveLength(5);
+  });
+
+  it("a changed-root replacement stays pending through throttling and is applied later", () => {
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    let t = 0;
+    let taps = 0;
+    const view = new StaticPetView(fake.px, new SimulationHost(new MockSimulation()), new SpriteLibrary(2), { idPrefix: "cdx.t.", label: "pet.body", onTap: () => taps++, now: () => t, throttle: new RemountThrottle(1000, 1) }, CFG);
+    view.tick();
+    fake.flushMounts();
+    const old = fake.pressHandlers.at(-1)!;
+    fake.replaceRoot(2);
+    for (let i = 0; i < 50; i++) {
+      t += 1000; // 50 s: the one-per-minute budget is spent
+      view.tick();
+      fake.flushMounts();
+    }
+    expect(view.stats.throttled).toBeGreaterThan(0);
+    expect(view.hasPendingReplacement).toBe(true);
+    expect(view.mountedRoot).toBe(1);
+    old();
+    expect(taps).toBe(0); // old tree already inert while the replacement waits
+    t += 11_000;
+    view.tick();
+    fake.flushMounts();
+    expect(view.mountedRoot).toBe(2);
+    expect(view.hasPendingReplacement).toBe(false);
+    expect(fake.mountedNodes()).toHaveLength(5);
+    expect(view.stats.rootChanges).toBe(1);
+  });
+
+  it("ui.mount exceptions back off and stop after a bound, then recover on a new state", () => {
+    const s = setup({ visible: false });
+    const real = s.fake.px.ui.mount!;
+    let fail = true;
+    let calls = 0;
+    s.fake.px.ui.mount = ((p: number | "root", n: never) => {
+      calls++;
+      if (fail) throw new Error("boom");
+      return real(p, n);
+    }) as typeof real;
+    s.view.setConfig({ visible: true });
+    for (let i = 0; i < 300; i++) s.advance(1000); // 5 min
+    expect(calls).toBe(5);
+    expect(s.view.isMounted).toBe(false);
+    fail = false;
+    s.sim.dispatch({ type: "rest" }); // new key
+    s.advance(1500);
+    expect(s.view.isMounted).toBe(true);
+  });
+
+  it("a remover that throws is retried a bounded number of times, then dropped; dispose never throws", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const real = s.fake.px.ui.mount!;
+    let throwing = 0;
+    s.fake.px.ui.mount = ((p: number | "root", n: never) => {
+      const r = real(p, n);
+      return Object.assign(() => {
+        throwing++;
+        throw new Error("remove failed");
+      }, { r });
+    }) as typeof real;
+    s.sim.dispatch({ type: "rest" });
+    s.advance(1500); // mounts a tree with a throwing remover
+    s.view.setConfig({ visible: false }); // its removal throws -> retired
+    expect(s.view.retiredCount).toBe(1);
+    for (let i = 0; i < 5; i++) s.advance(1000);
+    expect(s.view.retiredCount).toBe(0);
+    expect(s.view.stats.droppedRemovers).toBe(1);
+    expect(throwing).toBe(3);
+    expect(() => s.view.dispose()).not.toThrow();
+  });
+});

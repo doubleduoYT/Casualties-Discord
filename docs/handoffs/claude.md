@@ -282,3 +282,41 @@ How to read the result:
 
 ### Not claimed
 No movement, wandering or animation in static mode. That requires Sunbird to expose mounted node ids (draft upstream request on #13).
+
+### 11a. Lifecycle fixes for the PR #20 review (codex at `96296f1`, ChatGPT HOLD)
+These changes address codex's findings and ChatGPT's acceptance list. The branch now includes develop `4475e63`.
+
+**Generation guard:**
+- Every mount gets a generation number. `onPress` runs only for the live generation of a visible, non-disposed pet.
+- The generation is invalidated before hide, replacement, root loss and dispose. An old callback that is still registered just increments `staleTaps`.
+
+**Root handling:**
+- **Numeric root:** the tree is mounted under the root id `ui.root()` returned just before (the plain-number path, `js/mount.rs`). The `"root"` alias is used only when the host has no `ui.root`.
+- **Root loss:** when the poll observes `null`, the tree is retired (its taps become inert and its remover runs). The view waits with backoff from 0.5 s to 8 s. It mounts again once a root is observed, including the same id after a `null` interval.
+- **Root change:** the old tree becomes inert immediately. A sticky `forceRemount` keeps the replacement pending across throttled ticks until it is mounted.
+
+**Bounded failures:**
+- `ui.mount` exceptions back off; after 5 failures for the same key the view waits for a state change. Any old tree is still removed.
+- A remover that throws is retried at most 3 times, then dropped with a log line. `dispose()` tries each remover once more and never throws.
+
+**Claims corrected:** the earlier "no gap" claim is removed. Sunbird queues mount and removal as separate jobs, so a replacement is neither atomic nor guaranteed gap-free. The generation guard covers the overlap.
+
+**Fake host:**
+- it now models a numeric root (`replaceRoot(id)`);
+- it resolves the alias when the worker runs the job, and drops a numeric parent that is no longer in the mirror;
+- it keeps every `onPress` it was given (`pressHandlers`), so tests can call stale callbacks.
+
+**Regression tests** (`tests/client/static-pet.test.ts`, "lifecycle" block):
+- stale taps after hide, replacement and dispose;
+- numeric parent;
+- root loss → inert → `null` → same id restores;
+- root switch between the check and the worker job;
+- changed-root replacement pending through throttling;
+- bounded mount failures;
+- bounded remover retries.
+
+**Mutation checks:** reverting the generation guard, using the alias, removing the sticky pending flag, or not retiring on root loss each makes 1–4 tests fail.
+
+**Tests actually executed:** `tsc` passes; vitest 162/162; core 10/10; both builds pass. All fake-host results; **no device run.**
+
+**Still device-only:** bottom placement, touch pass-through and hit targets, flicker during replacement, and real root lifecycle.
