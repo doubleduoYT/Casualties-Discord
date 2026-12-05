@@ -20,6 +20,9 @@ export interface SettingsValues {
   readonly maxFps: "15" | "24" | "30";
   readonly discordEvents: boolean;
   readonly notifications: boolean;
+  /** CLIENT-003: "static" draws a still pet that Sunbird 9823d96 can show; "animated" needs node ids Sunbird does not expose. */
+  readonly renderMode: "static" | "animated";
+  readonly placement: "bottom" | "top";
 }
 
 export interface SettingsHandlers {
@@ -31,6 +34,8 @@ export interface SettingsHandlers {
   resetPosition(): void;
   discardSave(): void;
   rendererDiagnostic(): void;
+  onRenderMode(v: string): void;
+  onPlacement(v: string): void;
 }
 
 export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, SettingSpec> {
@@ -83,6 +88,28 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
     openMenu: { type: "button", title: t("settings.openMenu"), onPress: h.openMenu },
     resetPosition: { type: "button", title: t("settings.resetPosition"), onPress: h.resetPosition },
     discardSave: { type: "button", title: t("settings.discardSave"), description: t("settings.discardSave.desc"), onPress: h.discardSave },
+    renderMode: {
+      type: "select",
+      title: t("settings.renderMode"),
+      description: t("settings.renderMode.desc"),
+      options: [
+        { value: "static", label: t("settings.renderMode.static") },
+        { value: "animated", label: t("settings.renderMode.animated") },
+      ],
+      default: "static",
+      onChange: h.onRenderMode,
+    },
+    placement: {
+      type: "select",
+      title: t("settings.placement"),
+      description: t("settings.placement.desc"),
+      options: [
+        { value: "bottom", label: t("settings.placement.bottom") },
+        { value: "top", label: t("settings.placement.top") },
+      ],
+      default: "bottom",
+      onChange: h.onPlacement,
+    },
     rendererDiagnostic: { type: "button", title: t("settings.rendererDiag"), description: t("settings.rendererDiag.desc"), onPress: h.rendererDiagnostic },
   };
 }

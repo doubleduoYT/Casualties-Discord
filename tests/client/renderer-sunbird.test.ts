@@ -133,8 +133,8 @@ describe("diagnostic cleanup on unload (codex review, PR #17)", () => {
 });
 
 describe("pet renderer under the sunbird model (known bug #13, documents the device symptom)", () => {
-  it("mounts the pet but every sprite container stays hidden because ids are never learned", async () => {
-    const fake = createFakePhoenix({ mirror: "sunbird" });
+  it("animated mode: mounts the pet but every sprite container stays hidden because ids are never learned", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird", settings: { renderMode: "animated" } });
     const h = startPlugin(fake.px, createPreviewProvider());
     await h.debug.ready;
     for (let i = 0; i < 40; i++) await fake.wake();

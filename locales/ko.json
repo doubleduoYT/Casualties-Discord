@@ -92,5 +92,14 @@
   "settings.rendererDiag.desc": "왼쪽 위에 테스트 도형 3개를 10초 동안 보여줘요: 자홍색 사각형, 사탕 아이콘, 펫. 어떤 게 보였는지 알려 주세요.",
   "diag.running": "진단 중: 왼쪽 위에서 자홍색 사각형, 사탕 아이콘, 펫을 찾아 주세요 (10초).",
   "diag.result": "진단 완료: {summary}",
-  "diag.busy": "진단이 이미 실행 중이에요."
+  "diag.busy": "진단이 이미 실행 중이에요.",
+  "settings.renderMode": "펫 그리기 방식",
+  "settings.renderMode.desc": "정지: 지금 Sunbird에서 보이고, 펫 상태가 바뀔 때 자세가 바뀌어요. 애니메이션: 새 Sunbird가 필요하고 지금은 보이지 않아요. 다시 불러온 뒤 적용돼요.",
+  "settings.renderMode.static": "정지 (권장)",
+  "settings.renderMode.animated": "애니메이션 (실험)",
+  "settings.renderMode.reload": "적용하려면 플러그인을 다시 불러와 주세요.",
+  "settings.placement": "펫 위치",
+  "settings.placement.desc": "정지된 펫이 놓일 위치예요. 아래에서 안 보이면 위로 바꿔 보세요.",
+  "settings.placement.bottom": "아래",
+  "settings.placement.top": "위"
 }

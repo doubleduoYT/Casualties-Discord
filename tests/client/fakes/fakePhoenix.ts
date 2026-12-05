@@ -21,6 +21,8 @@ export interface FakeNode {
   props: Record<string, unknown>;
   parent: number | "root";
   mountId: number;
+  /** MountNode.onPress: Sunbird runs it through Handler::Mounted, no id needed. */
+  onPress?: () => void;
 }
 
 export interface FakeOptions {
@@ -32,6 +34,8 @@ export interface FakeOptions {
   mirror?: "ideal" | "sunbird";
   /** ui.root() result in "sunbird" mode; null = root not drawn yet. */
   rootReady?: boolean;
+  /** Overrides for settings.define defaults (the user's stored values). */
+  settings?: Record<string, unknown>;
 }
 
 export function createFakePhoenix(opts: FakeOptions = {}) {
@@ -55,6 +59,12 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
   let diskWrites = 0;
   const sunbird = opts.mirror === "sunbird";
   let rootReady = opts.rootReady ?? true;
+  /** Numeric id ui.root() reports in sunbird mode. */
+  let rootId = 1;
+  /** Root each applied mount was attached under (sunbird mode). */
+  const mountRoot = new Map<number, number>();
+  /** Every MountNode.onPress handed to ui.mount, newest last; retained to model stale callbacks. */
+  const allPress: (() => void)[] = [];
   /** Mounts queued for the "worker" in sunbird mode. */
   const pendingMounts: (() => void)[] = [];
   const hostLog: string[] = [];
@@ -81,7 +91,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
   const mountTree = (parent: number | "root", n: MountNode, mountId: number, created: number[]) => {
     checkProps(n.props);
     const id = nextId++;
-    nodes.set(id, { id, kind: n.kind ?? "view", props: { ...(n.props ?? {}) }, parent, mountId });
+    nodes.set(id, { id, kind: n.kind ?? "view", props: { ...(n.props ?? {}) }, parent, mountId, onPress: n.onPress });
     created.push(id);
     for (const c of n.children ?? []) mountTree(id, c, mountId, created);
   };
@@ -110,17 +120,26 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
       mount(parent: number | "root", node: MountNode) {
         const mountId = nextMount++;
         checkTree(node); // wire.rs parses props synchronously and throws in the plugin call
+        if (node.onPress) allPress.push(node.onPress);
         if (sunbird) {
           let removed = false;
           pendingMounts.push(() => {
             if (removed) return;
+            // The worker resolves the "root" alias when the job runs (patches/mount.rs open_mount),
+            // so it may pick a root other than the one the plugin looked at.
             if (parent === "root" && !rootReady) {
               hostLog.push(`mount ${mountId}: parent/root not available`);
+              return;
+            }
+            // A numeric parent must still exist in the mirror; only the root does here.
+            if (parent !== "root" && (!rootReady || parent !== rootId)) {
+              hostLog.push(`mount ${mountId}: parent ${parent} not found in mirror`);
               return;
             }
             const created: number[] = [];
             mountTree(parent, node, mountId, created);
             for (const id of created) mountedIds.add(id);
+            mountRoot.set(mountId, rootId);
           });
           return () => {
             removed = true;
@@ -165,7 +184,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
         return () => eventHandlers.get(event)!.delete(h);
       },
       root() {
-        return sunbird ? (rootReady ? 1 : null) : 1;
+        return sunbird ? (rootReady ? rootId : null) : 1;
       },
     });
   }
@@ -204,6 +223,7 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
         settingsSchemas.push(schema);
         const values: Record<string, unknown> = {};
         for (const [k, s] of Object.entries(schema)) if ("default" in s) values[k] = s.default;
+        for (const [k, v] of Object.entries(opts.settings ?? {})) if (k in schema) values[k] = v;
         return values;
       },
     },
@@ -267,10 +287,26 @@ export function createFakePhoenix(opts: FakeOptions = {}) {
       return [...nodes.values()].filter((n) => n.props.accessibilityLabel === label);
     },
     flushMounts,
+    /** Simulates the user tapping a mounted node that has an onPress callback. */
+    pressMounted(id: number) {
+      const n = nodes.get(id);
+      if (!n?.onPress) throw new Error(`node ${id} has no onPress`);
+      n.onPress();
+    },
     hostLog,
     setRootReady(v: boolean) {
       rootReady = v;
     },
+    /**
+     * The host replaces its root view: trees attached under the old root
+     * disappear from the screen (their callbacks stay registered until removed).
+     */
+    replaceRoot(id: number) {
+      rootId = id;
+      for (const [nid, n] of nodes) if (mountedIds.has(nid) && mountRoot.get(n.mountId) !== id) nodes.delete(nid);
+    },
+    /** Every onPress the plugin has handed to ui.mount so far, newest last (also removed ones). */
+    pressHandlers: allPress,
     /** Nodes created by plugin mounts (in sunbird mode, invisible to find/onNode). */
     mountedNodes() {
       return [...nodes.values()].filter((n) => mountedIds.has(n.id));
