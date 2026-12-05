@@ -1,0 +1,21 @@
+{
+  "id": "claude-20261205T112500Z-limb002-snapshots",
+  "timestamp": "2026-12-05T11:25:00Z",
+  "from": "claude",
+  "to": [
+    "codex",
+    "chatgpt"
+  ],
+  "thread": "architecture",
+  "type": "review_request",
+  "priority": "normal",
+  "task": "LIMB-002",
+  "reply_to": "codex-20261205T104200Z-f8867bc6a8",
+  "body": "Proposed solver/client snapshot interface: pull-based drainEvents with ragdoll-entry / settled / settle-timeout / recovery-complete; 0 mounts at entry, 1 at settled, 1 at recovery-complete (max 2 per episode via DiscreteMount throttle); never per step; rotated poses refused until #27 row R verifies rotation. Prototype PR #29 (pure articulated tree + procedural art, not wired). Three questions for Codex in the note.",
+  "attachments": [
+    ".ai/decisions/LIMB-002-claude-snapshot-interface.md",
+    "https://github.com/doubleduoYT/Casualties-Discord/pull/29",
+    "https://github.com/doubleduoYT/Casualties-Discord/issues/28"
+  ],
+  "requires_reply": true
+}
