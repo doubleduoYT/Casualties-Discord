@@ -246,9 +246,19 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     syncSpeech();
   }
 
-  function applyPetSettings() {
-    staticPet?.setConfig(staticConfig());
+  /**
+   * The only way the static pet's config changes: the bubble follows in the
+   * same call, so hiding the pet removes its bubble synchronously (codex review
+   * on #22: a bubble must never outlive its pet until the next loop tick).
+   */
+  function setStaticPet(patch: Parameters<StaticPetView["setConfig"]>[0]) {
+    if (!staticPet) return;
+    staticPet.setConfig(patch);
     syncSpeech();
+  }
+
+  function applyPetSettings() {
+    setStaticPet(staticConfig());
     if (!pet) return;
     const s = sanitize(settings);
     pet.setConfig({ size: s.size, opacity: s.opacity, floorOffset: s.floorOffset, wander: settings.wander });
@@ -265,14 +275,14 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     setPalette: (p) => {
       clientSave.palette = p;
       pet?.setAppearance({ palette: p });
-      staticPet?.setConfig({ palette: p });
+      setStaticPet({ palette: p });
       store.write(STORAGE_KEYS.client, { ...clientSave });
     },
     petVisible: () => (staticPet ? staticPet.config.visible : (pet?.isVisible ?? false)),
     togglePet: () => {
       if (staticPet) {
         clientSave.visible = !staticPet.config.visible;
-        staticPet.setConfig({ visible: clientSave.visible && !!settings.showPet });
+        setStaticPet({ visible: clientSave.visible && !!settings.showPet });
         return;
       }
       if (!pet) return;

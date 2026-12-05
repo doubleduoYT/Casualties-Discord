@@ -9,7 +9,7 @@ import { SpeechPresenter } from "../../src/client/render/speechPresenter";
 import { createPreviewProvider } from "../../src/client/dev-mocks/previewProvider";
 import { RemountThrottle } from "../../src/client/render/staticPose";
 import { startPlugin } from "../../src/phoenix/plugin";
-import { BUBBLE, clampLine, SpeechBubbleView, type BubbleAnchor } from "../../src/phoenix/speechBubble";
+import { BUBBLE, bubbleLeft, clampLine, SpeechBubbleView, type BubbleAnchor } from "../../src/phoenix/speechBubble";
 import { createFakePhoenix } from "./fakes/fakePhoenix";
 
 const ANCHOR: BubbleAnchor = { visible: true, placement: "bottom", x: 16, size: 72, edgeOffset: 120 };
@@ -126,7 +126,7 @@ describe("SpeechBubbleView (fake host, sunbird mode)", () => {
     s.fake.flushMounts();
     const b = s.bubble()!;
     const t = s.text()!;
-    expect(b.props).toMatchObject({ absolute: true, gravity: "bottom|start", translateX: 16, translateY: -(120 + 72 + BUBBLE.gap), pointerEvents: "none", width: BUBBLE.width });
+    expect(b.props).toMatchObject({ absolute: true, gravity: "bottom|start", translateX: 0, translateY: -(120 + 72 + BUBBLE.gap), pointerEvents: "none", width: BUBBLE.width });
     expect(b.props.background).toBeGreaterThan(2 ** 31 - 1); // I64 ARGB like Sunbird's cards
     expect(t.parent).toBe(b.id);
     expect(t.props).toMatchObject({ text: "Hello!", maxLines: BUBBLE.maxLines, ellipsize: "end" });
@@ -173,6 +173,23 @@ describe("SpeechBubbleView (fake host, sunbird mode)", () => {
     expect(s.fake.nodes.size).toBe(0);
   });
 
+  it("never reaches further right than the pet's right edge (no viewport query; codex review #22)", () => {
+    for (const size of [40, 72, 128]) {
+      for (const x of [0, 16, 100, 200, 320]) {
+        const left = bubbleLeft({ x, size });
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(left + BUBBLE.width).toBeLessThanOrEqual(Math.max(BUBBLE.width, x + size)); // right edge
+        if (x + size >= BUBBLE.width) expect(left + BUBBLE.width).toBe(x + size); // flush with the pet
+      }
+    }
+    // Pet persisted at the right edge (x clamps to 320 in the plugin): bubble ends with the pet, not 180 pt past it.
+    const s = setup();
+    s.view.show("Hi", { ...ANCHOR, x: 320, size: 72 });
+    s.fake.flushMounts();
+    expect(s.bubble()!.props.translateX).toBe(320 + 72 - BUBBLE.width);
+    expect(s.bubble()!.props.pointerEvents).toBe("none"); // taps still pass through
+  });
+
   it("clamps text to one bounded plain paragraph", () => {
     expect(clampLine("a\nb\u0007c")).toBe("a b c");
     const long = clampLine("가".repeat(500));
@@ -210,6 +227,35 @@ describe("plugin speech integration (static mode, fake host)", () => {
     expect(bubble.stats.mounts).toBe(2); // one per line
     expect(fake.updates).toHaveLength(0);
 
+    h.stop();
+    expect(fake.nodes.size).toBe(0);
+  });
+
+  it("hiding the pet from the menu removes the bubble in the same call, without a loop tick (codex review #22)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    const h = startPlugin(fake.px, createPreviewProvider());
+    await h.debug.ready;
+    await later(fake, 100);
+    await later(fake, 1300); // greeting fully "typed" (~1.2 s) and shown; it is held until ~3.2 s of speech time
+    expect(bubbleTexts(fake)).toEqual(["Oh, hello there!"]);
+    const frames = h.debug.frames;
+
+    await h.debug.menus.run({ kind: "toggleVisible" }); // hide: no wake(), no loop iteration
+    expect(h.debug.frames).toBe(frames);
+    expect(h.debug.staticPet!.isMounted).toBe(false);
+    expect(h.debug.bubble!.isMounted).toBe(false);
+    fake.flushMounts(); // host worker only; the plugin loop still has not run
+    expect(bubbleTexts(fake)).toEqual([]);
+    expect(fake.nodes.size).toBe(0);
+
+    await h.debug.menus.run({ kind: "toggleVisible" }); // show again
+    fake.flushMounts();
+    expect(h.debug.staticPet!.isMounted).toBe(true);
+    // The bubble's own remount throttle (1 s) keeps its replacement pending; it comes back on the next allowed tick.
+    expect(h.debug.bubble!.isMounted).toBe(false);
+    await later(fake, 1100);
+    expect(bubbleTexts(fake)).toEqual(["Oh, hello there!"]);
     h.stop();
     expect(fake.nodes.size).toBe(0);
   });

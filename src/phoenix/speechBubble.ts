@@ -108,7 +108,7 @@ export class SpeechBubbleView {
       props: {
         [PROP.absolute]: true,
         [PROP.gravity]: bottom ? "bottom|start" : "top|start",
-        [PROP.translateX]: Math.max(0, Math.round(a.x)),
+        [PROP.translateX]: bubbleLeft(a),
         [PROP.translateY]: bottom ? -offset : offset,
         [PROP.width]: BUBBLE.width,
         [PROP.zIndex]: 9001,
@@ -134,6 +134,23 @@ export class SpeechBubbleView {
       ],
     };
   }
+}
+
+/**
+ * Left edge of the bubble, in points from the start edge.
+ *
+ * The plugin cannot read the viewport width on Sunbird 9823d96 (layout events
+ * for mounted nodes were not observed on the device in #17), so the bubble is
+ * placed relative to the pet only: its right edge is aligned with the pet's
+ * right edge, and its left edge never goes below 0. The bubble therefore never
+ * reaches further right than max(BUBBLE.width, pet's right edge): it is never
+ * clipped on the right unless the pet itself is, or the screen is narrower
+ * than BUBBLE.width. Text wraps inside the fixed width (maxLines + ellipsize).
+ * Device check (DEVICE-001): narrow portrait, rotation, right-edge positions.
+ */
+export function bubbleLeft(a: Pick<BubbleAnchor, "x" | "size">): number {
+  const petRight = Math.round(a.x) + Math.round(a.size);
+  return Math.max(0, petRight - BUBBLE.width);
 }
 
 /** Plain text, one paragraph, bounded; control characters become spaces. */
