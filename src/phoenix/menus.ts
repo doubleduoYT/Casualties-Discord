@@ -105,7 +105,8 @@ export class MenuPresenter {
         // The core validates; a refusal is shown with its reason code.
         const r = this.host.sim.dispatch(a.action);
         const i18n = this.host.i18n;
-        this.px.ui.toast(r.ok ? i18n.t("action.done") : i18n.t(`reason.${r.reason}`, { name: this.host.petName() }, i18n.t("action.refused")));
+        const done = a.action.type === "resupply" ? i18n.t("action.resupplied") : i18n.t("action.done");
+        this.px.ui.toast(r.ok ? done : i18n.t(`reason.${r.reason}`, { name: this.host.petName() }, i18n.t("action.refused")));
         if (this.page && r.ok) this.closePage();
         return;
       }

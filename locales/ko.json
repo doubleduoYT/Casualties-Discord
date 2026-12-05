@@ -92,5 +92,9 @@
   "settings.rendererDiag.desc": "왼쪽 위에 테스트 도형 3개를 10초 동안 보여줘요: 자홍색 사각형, 사탕 아이콘, 펫. 어떤 게 보였는지 알려 주세요.",
   "diag.running": "진단 중: 왼쪽 위에서 자홍색 사각형, 사탕 아이콘, 펫을 찾아 주세요 (10초).",
   "diag.result": "진단 완료: {summary}",
-  "diag.busy": "진단이 이미 실행 중이에요."
+  "diag.busy": "진단이 이미 실행 중이에요.",
+  "menu.resupply": "보급품 채우기",
+  "reason.supplies-available": "아직 먹이와 물이 있어요. 다 떨어진 것만 다시 채울 수 있어요.",
+  "hint.resupply": "{items} 없음: 메뉴에서 보급품을 채워 주세요",
+  "action.resupplied": "보급품을 채웠어요."
 }

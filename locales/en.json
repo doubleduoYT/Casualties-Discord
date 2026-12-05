@@ -92,5 +92,9 @@
   "settings.rendererDiag.desc": "Shows three test shapes near the top-left for 10 seconds: a magenta square, a candy icon and the pet. Tell us which ones you saw.",
   "diag.running": "Diagnostic: look near the top-left for a magenta square, a candy icon and the pet (10 s).",
   "diag.result": "Diagnostic finished: {summary}",
-  "diag.busy": "The diagnostic is already running."
+  "diag.busy": "The diagnostic is already running.",
+  "menu.resupply": "Restock supplies",
+  "reason.supplies-available": "You still have food and water. Restocking only refills what has run out.",
+  "hint.resupply": "Out of {items}: restock from the menu",
+  "action.resupplied": "Supplies restocked."
 }

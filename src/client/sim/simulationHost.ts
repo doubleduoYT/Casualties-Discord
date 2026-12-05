@@ -17,6 +17,8 @@ import type { ActionResult, PetAction, PetCondition, PetSnapshot, SimulationPort
 export type OutcomeEvent =
   | { type: "ate"; itemId: string }
   | { type: "drank"; itemId: string }
+  /** CORE-002: item ids whose stacks the core recreated. Inventory only; no vitals change. */
+  | { type: "resupplied"; itemIds: string[] }
   | { type: "fellAsleep"; voluntary: boolean }
   | { type: "wokeUp"; voluntary: boolean }
   | { type: "incapacitated" }
@@ -90,6 +92,10 @@ export class SimulationHost {
     }
     if (action.type === "feed") this.emit({ type: "ate", itemId: action.itemId });
     if (action.type === "drink") this.emit({ type: "drank", itemId: action.itemId });
+    if (action.type === "resupply") {
+      const before = new Set(this.snap.inventory.map((e) => e.itemId));
+      this.emit({ type: "resupplied", itemIds: result.snapshot.inventory.filter((e) => !before.has(e.itemId)).map((e) => e.itemId) });
+    }
     this.accept(result.snapshot, false, action.type === "rest" || action.type === "wake");
     return result;
   }
