@@ -1,6 +1,6 @@
 {
   "plugin.name": "Casualties: Discord",
-  "plugin.mockBanner": "미리보기 — 모의 시뮬레이션 (코어 미병합)",
+  "plugin.mockBanner": "미리보기 빌드 — 모의 시뮬레이션, 별도 저장",
   "menu.title": "{name}",
   "menu.status": "상태",
   "menu.inventory": "인벤토리",

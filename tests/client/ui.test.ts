@@ -32,6 +32,13 @@ describe("locales", () => {
     expect(itemLabel(new I18n("ko"), "oat-bar")).toBe("오트바");
     expect(itemLabel(new I18n("en"), "mystery")).toBe("mystery");
   });
+  it("preview banner describes the mock build without claiming the core is missing (core merged in INT-001)", () => {
+    expect(en["plugin.mockBanner"]).not.toMatch(/not merged/i);
+    expect(ko["plugin.mockBanner"]).not.toMatch(/미병합/);
+    const { sim, c } = ctx("en");
+    expect(buildView("main", undefined, sim.snapshot(), c).title).toContain("Preview build — mock simulation");
+    expect(buildView("main", undefined, sim.snapshot(), { ...c, mock: false }).title).not.toContain("Preview");
+  });
   it("resolves Discord locale strings", () => {
     expect(resolveLocale("ko")).toBe("ko");
     expect(resolveLocale("en-US")).toBe("en");
