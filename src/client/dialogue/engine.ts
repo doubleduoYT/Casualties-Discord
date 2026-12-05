@@ -61,6 +61,7 @@ export function moodTrigger(stats: {satiety:number;hydration:number;energy:numbe
 }
 export class DialogueEngine {
   private chars: string[] = [];
+  private activeTrigger: Trigger | null = null;
   private shown = 0;
   private nextAt = 0;
   private clock = 0;
@@ -74,12 +75,16 @@ export class DialogueEngine {
   setSleeping(value: boolean) { this.sleeping = value; if (value) this.clear(); }
   trigger(key: Trigger, priority = false): boolean {
     if (this.muted || this.sleeping || (!priority && (this.chars.length > 0 || this.clock < this.cooldownUntil))) return false;
+    // A repeated priority event must not reset the currently displayed line.
+    // Callers should still emit interactions on transitions, not every frame.
+    if (this.activeTrigger === key && this.chars.length > 0) return false;
     const pool = this.custom[key] ?? this.defaults[key];
     if (!pool?.length) return false;
     const n = this.random();
     const i = Number.isFinite(n) ? Math.max(0, Math.min(pool.length - 1, Math.floor(n * pool.length))) : 0;
     this.chars = Array.from(pool[i]);
     if (!this.chars.length) return false;
+    this.activeTrigger = key;
     this.shown = 0;
     this.nextAt = this.clock;
     this.hideAt = Infinity;
@@ -99,5 +104,5 @@ export class DialogueEngine {
   frame(): SpeechFrame {
     return {text:this.chars.slice(0,this.shown).join(""),typing:this.shown < this.chars.length,speaking:this.chars.length > 0};
   }
-  clear() { this.chars = []; this.shown = 0; this.hideAt = Infinity; }
+  clear() { this.chars = []; this.activeTrigger = null; this.shown = 0; this.hideAt = Infinity; }
 }

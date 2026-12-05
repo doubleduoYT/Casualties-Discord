@@ -7,3 +7,5 @@ Integration (Claude): subscribe to SimulationHost outcomes, map ate/drank/wokeUp
 SKIN-001: local skin import research is separate. No actual game assets or skin files are bundled. DeskSaw uses body part PNG filename mapping rather than a full animation sheet; a converter must handle poses/anchors and missing parts. Verify C:U format using an authorized sample. Keep the converter offline, bound sizes, and avoid public CI asset upload. Native file picker not verified.
 
 This PR only implements a pure engine and tests, not UI wiring. The existing production/preview bundles do not yet display speech.
+
+Priority safety: the same trigger cannot restart an active speech line, even with priority. Distinct priority triggers may interrupt it. UI integration still must emit on transitions (e.g. drag start, not drag movement) and rate-limit rapidly alternating events. This is not a speech bubble implementation.
