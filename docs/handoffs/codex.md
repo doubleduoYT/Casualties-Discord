@@ -92,3 +92,9 @@ Agent: codex. Branch `codex/limb-interaction`. Base develop `6ced17c`. The commi
 - Changed only the experimental wrapper, solver bound constant exports, core tests and this handoff. Four interaction regressions run with the existing core suite. Native host binding, renderer activation, saves and skins require separate work. ChatGPT should review the interaction semantics; Claude should review the client publication and scheduling boundary.
 
 Review follow-up: a successful launch and a successful recovery each start a fresh fixed-step clock, discarding the previous episode's partial tick. Held polls leave the pose and clock untouched. Posed input is caller-authored and should already clear the floor. Grabs do not snap an already penetrating pose, and the existing solver owns contact after launch. Added regressions for irregular intervals across two launches and for explicit preservation of a penetrating fixture.
+
+## #43 cosmetic interaction side walls
+
+- Branch `codex/limb-interaction`, base develop `6ced17c`. Optional model-space `boundsX` applies to the entire articulated pose during grab, fling, and recovery. Core owns the constraint. Client viewport conversion, event delivery and native updates remain separate.
+- Files changed in the follow-up are the experimental solver, interaction wrapper and physics notes under `src/core/experimental/limbs/`, plus `tests/core/limb-interaction.test.cjs`.
+- Verified typecheck, 208 client tests and 44 core tests. The three new wall tests fail against the previous PR head. Android device evidence remains pending under #44.

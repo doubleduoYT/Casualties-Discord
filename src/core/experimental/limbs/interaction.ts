@@ -23,6 +23,8 @@ export class CosmeticInteraction {
   #lastX = 0;
   #lastY = 0;
   #minY = 0;
+  #minX = -DRAG_LIMIT;
+  #maxX = DRAG_LIMIT;
   #velocityX = 0;
   #velocityY = 0;
 
@@ -41,7 +43,7 @@ export class CosmeticInteraction {
 
   readPose(out: Float32Array): Float32Array { return this.#physics.readPose(out); }
 
-  /** Posed input is caller-owned geometry and must already clear the floor. */
+  /** Caller-authored poses must clear the floor and any configured side walls. */
   setPose(pose: Float32Array): boolean {
     return !this.#grabbed && this.#physics.setPosedPose(pose);
   }
@@ -58,6 +60,9 @@ export class CosmeticInteraction {
       const halfHeight = (Math.abs(Math.sin(a)) * width + Math.abs(Math.cos(a)) * length) * 0.5;
       bottom = Math.min(bottom, this.#initial[offset + 1] - halfHeight);
     }
+    const limits = this.#physics.horizontalOffsetRange(this.#initial);
+    this.#minX = limits ? Math.max(-DRAG_LIMIT, Math.min(0, limits[0])) : -DRAG_LIMIT;
+    this.#maxX = limits ? Math.min(DRAG_LIMIT, Math.max(0, limits[1])) : DRAG_LIMIT;
     this.#minY = Math.max(-DRAG_LIMIT, Math.min(0, this.#floorY - bottom));
     this.#lastTime = now;
     this.#lastX = this.#lastY = this.#velocityX = this.#velocityY = 0;
@@ -67,7 +72,7 @@ export class CosmeticInteraction {
 
   moveGrab(x: number, y: number, now: number): boolean {
     if (!this.#grabbed || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(now) || now <= this.#lastTime) return false;
-    x = Math.max(-DRAG_LIMIT, Math.min(DRAG_LIMIT, x));
+    x = Math.max(this.#minX, Math.min(this.#maxX, x));
     y = Math.max(this.#minY, Math.min(DRAG_LIMIT, y));
     for (let i = 0; i < this.#scratch.length; i += STRIDE) {
       // Keep the submitted sample within the solver's supported position range.
@@ -76,16 +81,17 @@ export class CosmeticInteraction {
       this.#scratch[i + 1] = this.#initial[i + 1] + y;
       this.#scratch[i + 2] = this.#initial[i + 2];
     }
+    if (!this.#physics.setPosedPose(this.#scratch)) return false;
     const elapsed = now - this.#lastTime;
     this.#velocityX = Math.max(-MAX_LINEAR, Math.min(MAX_LINEAR, (x - this.#lastX) / elapsed));
     this.#velocityY = Math.max(-MAX_LINEAR, Math.min(MAX_LINEAR, (y - this.#lastY) / elapsed));
-    this.#physics.setPosedPose(this.#scratch);
     this.#lastTime = now;
     this.#lastX = x;
     this.#lastY = y;
     return true;
   }
 
+  /** Equal timestamps reuse the most recent movement sample. */
   releaseGrab(now: number): boolean {
     if (!this.#grabbed || !Number.isFinite(now) || now < this.#lastTime) return false;
     const recent = now - this.#lastTime <= RELEASE_WINDOW_SECONDS;
