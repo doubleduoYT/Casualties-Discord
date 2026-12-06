@@ -107,3 +107,36 @@ test("timeout and reset are distinct, and held timeout requires explicit recover
   assert.equal(reset.advance(1), null);
   assert.equal(reset.recover(), false);
 });
+
+test("two launches and recoveries start fresh clocks across irregular frame intervals", () => {
+  const interaction = new CosmeticInteraction(model, { settleTimeoutSteps: 1 });
+  for (let episode = 0; episode < 2; episode++) {
+    assert.equal(interaction.setPose(airborne), true);
+    assert.equal(interaction.launch(seed), true);
+    assert.equal(interaction.advance(0.008), null);
+    assert.deepEqual(read(interaction), airborne);
+    assert.equal(interaction.advance(0.017), "timed-out");
+    const held = read(interaction);
+    assert.equal(interaction.advance(0.041), null);
+    assert.equal(interaction.recover(true), true);
+    assert.equal(interaction.advance(0.0085), null);
+    assert.deepEqual(read(interaction), held);
+    assert.equal(interaction.advance(0.009), null);
+    assert.notDeepEqual(read(interaction), held);
+    for (let i = 0; i < 38; i++) {
+      assert.equal(interaction.advance(i % 2 === 0 ? 0.02 : 0.0135), i === 37 ? "recovered" : null);
+    }
+    assert.equal(interaction.advance(2), null);
+  }
+});
+
+test("a below-floor posed fixture is left intact until the solver takes ownership", () => {
+  const interaction = new CosmeticInteraction(model);
+  const below = model.pose("stand").map((value, i) => i % 3 === 1 ? value - 0.25 : value);
+  assert.equal(interaction.setPose(below), true);
+  assert.equal(interaction.beginGrab(0), true);
+  assert.equal(interaction.moveGrab(0, -1, 0.02), true);
+  assert.deepEqual(read(interaction), below);
+  assert.equal(interaction.cancelGrab(), true);
+  assert.deepEqual(read(interaction), below);
+});

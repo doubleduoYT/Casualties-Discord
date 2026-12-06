@@ -41,6 +41,7 @@ export class CosmeticInteraction {
 
   readPose(out: Float32Array): Float32Array { return this.#physics.readPose(out); }
 
+  /** Posed input is caller-owned geometry and must already clear the floor. */
   setPose(pose: Float32Array): boolean {
     return !this.#grabbed && this.#physics.setPosedPose(pose);
   }
@@ -99,10 +100,23 @@ export class CosmeticInteraction {
   }
 
   launch(velocity: RootVelocity): boolean {
-    return !this.#grabbed && this.mode === "posed" && this.#physics.enterRagdoll(velocity);
+    if (this.#grabbed || this.mode !== "posed" || !this.#physics.enterRagdoll(velocity)) return false;
+    this.#startEpisode();
+    return true;
   }
 
-  recover(allowTimeout = false): boolean { return this.#physics.recover(allowTimeout); }
+  recover(allowTimeout = false): boolean {
+    if (!this.#physics.recover(allowTimeout)) return false;
+    this.#startEpisode();
+    return true;
+  }
+
+  #startEpisode(): void {
+    // Discard fractional debt from the preceding active episode. The
+    // underlying solver leaves it intact for other callers.
+    this.#physics.pause();
+    this.#physics.resume();
+  }
 
   /** A held or posed state uses no solver time. An inactive frame emits no transition. */
   advance(seconds: number): InteractionTransition | null {
