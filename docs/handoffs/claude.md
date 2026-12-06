@@ -415,3 +415,15 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
     - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
     - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
     - there are 2 mounts per episode.
+
+## 17. Gesture delivery diagnostic (branch `claude/gesture-diag`, from develop `6ced17c`)
+- **Question:** do press/longPress/pan/drag events reach a node created by `ui.mount` at pin `9823d96`? Only `MountNode.onPress` has a traced path. This is the gate for drag/throw (priority 3); no gesture wiring happens before device evidence.
+- **Shape:** "Touch test (20 s)" mounts one teal pad (x 8..208, y 120, 200×120) with `on: [press, longPress, pan, drag]` and `onPress`.
+  - **Idle phase, 5 s:** the owner does not touch the pad. Null-accessibilityId events in this phase are the baseline from Discord's own views.
+  - **Active phase, 15 s:** the owner taps, long-presses and drags on the pad.
+- **Report:** `onPress=`, then `own=` / `nullIdle=` / `nullActive=` counts (press/longPress/pan/drag), `panKeys=` / `dragKeys=` (payload key names only, never values), `subs=`, `removed=`.
+- **Behaviour:** handlers never intercept. Late callbacks are ignored, and cancel and unload remove the pad and all subscriptions synchronously.
+- **Tests:** `tests/client/gesture-diagnostic.test.ts`, 6 cases, fake host only. Mutation checks each failed tests: late onPress counted, no phase split, no unsubscribe.
+- **Suite:** `npm run test:all` → vitest 214/214, core 35/35.
+- **Bundle:** production 163641 bytes (+7 KB vs develop).
+- **Codex automated review fix** (P2, at `97544de`): payload key names are now captured from **attributed** (own-aid) pan/drag events too, in either phase. They are preferred over unattributed ones, and views with another accessibilityId are ignored entirely. Regression added. vitest 215/215.
