@@ -241,3 +241,20 @@ test("45 launch cases settle and replay exactly across elapsed partitions", () =
     }
   }
 });
+
+test("side-wall queries can reuse caller buffers without exposing solver scratch", () => {
+  const bounds = [-2, 2];
+  const sim = new CosmeticPhysics(model, { boundsX: bounds });
+  const pose = sim.readPose();
+  const buffer = [0, 0];
+  assert.equal(sim.horizontalOffsetRange(pose, buffer), buffer);
+  const own = sim.horizontalOffsetRange(pose);
+  assert.deepEqual(own, buffer);
+  const captured = [...own];
+  const translated = pose.map((value, index) => index % 3 === 0 ? value + 0.5 : value);
+  assert.equal(sim.setPosedPose(translated), true);
+  assert.deepEqual(own, captured);
+  assert.equal(sim.horizontalOffsetRange(translated, buffer), buffer);
+  assert.notDeepEqual(buffer, captured);
+  assert.equal(new CosmeticPhysics(model).horizontalOffsetRange(pose, buffer), null);
+});

@@ -98,3 +98,5 @@ Review follow-up: a successful launch and a successful recovery each start a fre
 - Branch `codex/limb-interaction`, base develop `6ced17c`. Optional model-space `boundsX` applies to the entire articulated pose during grab, fling, and recovery. Core owns the constraint. Client viewport conversion, event delivery and native updates remain separate.
 - Files changed in the follow-up are the experimental solver, interaction wrapper and physics notes under `src/core/experimental/limbs/`, plus `tests/core/limb-interaction.test.cjs`.
 - Verified typecheck, 208 client tests and 44 core tests. The three new wall tests fail against the previous PR head. Android device evidence remains pending under #44.
+
+Side-wall follow-up: reuse a single internal pair for rotated wall offset limits. Public queries can take a caller-owned pair. The 45-case replay suite and bound tests passed; a standalone QuickJS differential matched 689 collision/recovery ticks exactly, including unbounded fixtures. Verified 208 client and 45 core tests and both plugin builds. No Android timing claim.

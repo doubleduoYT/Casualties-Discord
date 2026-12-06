@@ -52,3 +52,5 @@ If an intermediate pose becomes wider than the span, the solver reports
 cannot fit the standing pose is rejected when constructing the solver.
 Caller-authored poses outside configured walls are rejected without changing
 state. Omit `boundsX` to keep free horizontal motion.
+
+Wall projection and posed validation reuse a solver-owned offset pair. Callers can also provide a reusable pair to `horizontalOffsetRange`, or receive a separate result when no pair is supplied. Standalone QuickJS differential testing against `f234f5f` matched each pose, velocity, residual and transition across 689 ticks, with and without walls. This verifies fixture equivalence and avoids transient arrays without establishing a wall-clock performance gain.

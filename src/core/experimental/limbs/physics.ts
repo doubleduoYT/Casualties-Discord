@@ -51,6 +51,7 @@ export class CosmeticPhysics {
   private readonly joints: Joint[];
   private readonly floorY: number;
   private readonly boundsX?: readonly [number, number];
+  private readonly wallOffsets: [number, number] = [0, 0];
   private readonly timeoutSteps: number;
   private readonly halfWidths: Float64Array;
   private readonly halfLengths: Float64Array;
@@ -114,7 +115,7 @@ export class CosmeticPhysics {
       const joint = part.joint;
       if (joint) this.joints.push({ ...joint, parent: indices.get(joint.parent)!, child: index * STRIDE });
     }
-    const standingLimits = this.horizontalOffsetRange(this.stand);
+    const standingLimits = this.horizontalOffsetRange(this.stand, this.wallOffsets);
     if (standingLimits && standingLimits[0] > standingLimits[1]) {
       throw new RangeError("Cosmetic wall span must fit the standing pose");
     }
@@ -144,7 +145,7 @@ export class CosmeticPhysics {
   }
 
   /** Limits on translating the complete rotated pose without crossing either wall. */
-  horizontalOffsetRange(pose: ArrayLike<number>): readonly [number, number] | null {
+  horizontalOffsetRange(pose: ArrayLike<number>, out?: [number, number]): readonly [number, number] | null {
     if (!this.boundsX) return null;
     let left = Infinity, right = -Infinity;
     for (let i = 0; i < pose.length; i += STRIDE) {
@@ -154,7 +155,10 @@ export class CosmeticPhysics {
       left = Math.min(left, pose[i] - halfWidth);
       right = Math.max(right, pose[i] + halfWidth);
     }
-    return [this.boundsX[0] - left, this.boundsX[1] - right];
+    const limits = out ?? [0, 0];
+    limits[0] = this.boundsX[0] - left;
+    limits[1] = this.boundsX[1] - right;
+    return limits;
   }
 
   private shiftX(offset: number): void {
@@ -162,7 +166,7 @@ export class CosmeticPhysics {
   }
 
   private projectWalls(): number {
-    const limits = this.horizontalOffsetRange(this.pose);
+    const limits = this.horizontalOffsetRange(this.pose, this.wallOffsets);
     if (!limits) return 0;
     if (limits[0] > limits[1]) return NaN;
     const offset = clamp(0, limits[0], limits[1]);
@@ -178,7 +182,7 @@ export class CosmeticPhysics {
       throw new RangeError("Invalid posed sample");
     }
     for (const value of next) if (!bounded(value, MAX_POSITION)) throw new RangeError("Invalid posed sample");
-    const limits = this.horizontalOffsetRange(next);
+    const limits = this.horizontalOffsetRange(next, this.wallOffsets);
     if (limits && (limits[0] > POSITION_SLOP || limits[1] < -POSITION_SLOP)) return false;
     if (sampleSeconds === undefined || !this.hasPosedSample || this.paused) {
       this.velocity.fill(0);
