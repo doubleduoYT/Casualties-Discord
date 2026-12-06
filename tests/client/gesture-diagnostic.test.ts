@@ -57,6 +57,23 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     expect(formatGestureDiag(report!)).toBe("root=1 mount=ok onPress=1 own=1/0/0/0 nullIdle=0/0/1/0 nullActive=0/0/2/1 panKeys=dx,dy,x,y dragKeys=state,vx subs=4 removed=yes errors=0");
   });
 
+  it("captures payload key names from attributed (own) gestures, preferring them over unattributed ones", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    let active = false;
+    const run = startGestureDiagnostic(fake.px, { idPrefix: "cdx.t.", idleMs: 250, activeMs: 500, isStopped: () => false, onActive: () => (active = true) });
+    let report: Awaited<typeof run.done> | null = null;
+    void run.done.then((r) => (report = r));
+    await drive(fake, () => active);
+    fake.emitView("pan", 3, { a: 1 }, null); // unattributed first
+    fake.emitView("pan", 4, { x: 1, y: 2, state: "move" }, "cdx.t.gdiag.pad"); // best case: attributed
+    fake.emitView("pan", 4, { later: 1 }, "cdx.t.gdiag.pad");
+    fake.emitView("drag", 4, { vx: 1 }, "cdx.t.gdiag.pad");
+    fake.emitView("drag", 9, { b: 2 }, null);
+    fake.emitView("pan", 8, { foreign: 1 }, "discord.other"); // another view's id: ignored entirely
+    await drive(fake, () => report !== null);
+    expect(report).toMatchObject({ own: { pan: 2, drag: 1 }, nullActive: { pan: 1, drag: 1 }, panKeys: ["state", "x", "y"], dragKeys: ["vx"] });
+  });
+
   it("does not mount without a root", async () => {
     const fake = createFakePhoenix({ mirror: "sunbird", rootReady: false });
     const r = await startGestureDiagnostic(fake.px, { idPrefix: "p.", isStopped: () => false }).done;

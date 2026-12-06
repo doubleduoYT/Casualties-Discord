@@ -426,3 +426,4 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - **Tests:** `tests/client/gesture-diagnostic.test.ts`, 6 cases, fake host only. Mutation checks each failed tests: late onPress counted, no phase split, no unsubscribe.
 - **Suite:** `npm run test:all` → vitest 214/214, core 35/35.
 - **Bundle:** production 163641 bytes (+7 KB vs develop).
+- **Codex automated review fix** (P2, at `97544de`): payload key names are now captured from **attributed** (own-aid) pan/drag events too, in either phase. They are preferred over unattributed ones, and views with another accessibilityId are ignored entirely. Regression added. vitest 215/215.

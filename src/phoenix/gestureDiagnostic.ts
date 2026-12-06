@@ -19,7 +19,8 @@
  * attribution; it is evidence to weigh, not proof.
  *
  * Privacy: only counts, plus the KEY NAMES (never values) of the first pan
- * and drag payload seen during the active phase. No message content, no
+ * and drag payload from our own pad (preferred) or, failing that, the first
+ * unattributed one during the active phase. No message content, no
  * node ids kept, nothing intercepted (handlers never return true), nothing
  * stored or sent. Everything is removed at the end or on unload.
  */
@@ -128,6 +129,8 @@ export function startGestureDiagnostic(px: PhoenixApi, o: GestureDiagOptions): G
   let cancelled = false;
   let finished = false;
   let phase: "idle" | "active" = "idle";
+  let panOwn = false;
+  let dragOwn = false;
   const cleanup = () => {
     finished = true; // late callbacks are ignored from here on
     for (const s of subs.splice(0)) {
@@ -149,11 +152,16 @@ export function startGestureDiagnostic(px: PhoenixApi, o: GestureDiagOptions): G
   };
   const onView = (name: GestureEvent) => (ev: ViewEvent) => {
     if (finished) return; // never intercept: no return value
-    if (ev.accessibilityId?.startsWith(o.idPrefix)) report.own[name]++;
-    else if (ev.accessibilityId === null) {
-      (phase === "idle" ? report.nullIdle : report.nullActive)[name]++;
-      if (phase === "active" && name === "pan" && !report.panKeys) report.panKeys = keysOf(ev.payload);
-      if (phase === "active" && name === "drag" && !report.dragKeys) report.dragKeys = keysOf(ev.payload);
+    const own = ev.accessibilityId?.startsWith(o.idPrefix) === true;
+    if (own) report.own[name]++;
+    else if (ev.accessibilityId === null) (phase === "idle" ? report.nullIdle : report.nullActive)[name]++;
+    else return; // another view with its own id: not ours, not counted
+    // Key names from our pad (any phase; attributed is certainly ours) or from
+    // unattributed active-phase events. An attributed payload replaces an
+    // unattributed one (Codex review of 97544de).
+    if (own || phase === "active") {
+      if (name === "pan" && (!report.panKeys || (own && !panOwn))) (report.panKeys = keysOf(ev.payload)), (panOwn ||= own);
+      if (name === "drag" && (!report.dragKeys || (own && !dragOwn))) (report.dragKeys = keysOf(ev.payload)), (dragOwn ||= own);
     }
   };
   const done = (async (): Promise<GestureDiagReport> => {
