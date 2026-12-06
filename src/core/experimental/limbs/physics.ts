@@ -6,8 +6,8 @@ export const MAX_SUBSTEPS = 4;
 const DT = 1 / PHYSICS_HZ;
 const MICROS = 1_000_000;
 const ITERATIONS = 4;
-const MAX_POSITION = 512;
-const MAX_LINEAR = 10;
+export const MAX_POSITION = 512;
+export const MAX_LINEAR = 10;
 const MAX_ANGULAR = 18;
 const GRAVITY = 5.5;
 const LINEAR_DAMPING = 0.98;
@@ -19,6 +19,7 @@ const JOINT_TOLERANCE = 0.018;
 // Quiet supported poses can retain a small angular residual after floor projection.
 const ANGLE_TOLERANCE = 0.06;
 const CONTACT_SLOP = 0.001;
+const POSITION_SLOP = 0.00004;
 const TAU = 2 * Math.PI;
 
 export type PhysicsMode = "posed" | "ragdoll" | "recovering";
@@ -26,6 +27,8 @@ export type PhysicsHandoff = "recovered" | "numerical-reset";
 export type Settlement = "inactive" | "moving" | "settled" | "timed-out";
 export interface PhysicsOptions {
   floorY?: number;
+  /** Optional side walls in absolute model-space units. */
+  boundsX?: readonly [min: number, max: number];
   /** Maximum active ragdoll ticks before holding the pose with timed-out status. */
   settleTimeoutSteps?: number;
 }
@@ -47,6 +50,8 @@ const bounded = (v: number, max: number) => Number.isFinite(v) && Math.abs(v) <=
 export class CosmeticPhysics {
   private readonly joints: Joint[];
   private readonly floorY: number;
+  private readonly boundsX?: readonly [number, number];
+  private readonly wallOffsets: [number, number] = [0, 0];
   private readonly timeoutSteps: number;
   private readonly halfWidths: Float64Array;
   private readonly halfLengths: Float64Array;
@@ -78,6 +83,13 @@ export class CosmeticPhysics {
 
   constructor(model: KinematicModel, options: PhysicsOptions = {}) {
     this.floorY = options.floorY ?? 0;
+    if (options.boundsX !== undefined) {
+      const [min, max] = options.boundsX;
+      if (!bounded(min, MAX_POSITION) || !bounded(max, MAX_POSITION) || min >= max) {
+        throw new RangeError("Invalid cosmetic wall bounds");
+      }
+      this.boundsX = [min, max];
+    }
     this.timeoutSteps = options.settleTimeoutSteps ?? 720;
     if (!bounded(this.floorY, 64) || !Number.isInteger(this.timeoutSteps)
       || this.timeoutSteps < 1 || this.timeoutSteps > 3600) throw new RangeError("Invalid cosmetic physics options");
@@ -102,6 +114,10 @@ export class CosmeticPhysics {
     for (const [index, part] of parts.entries()) {
       const joint = part.joint;
       if (joint) this.joints.push({ ...joint, parent: indices.get(joint.parent)!, child: index * STRIDE });
+    }
+    const standingLimits = this.horizontalOffsetRange(this.stand, this.wallOffsets);
+    if (standingLimits && standingLimits[0] > standingLimits[1]) {
+      throw new RangeError("Cosmetic wall span must fit the standing pose");
     }
     this.writeStandingPose(0);
   }
@@ -128,6 +144,36 @@ export class CosmeticPhysics {
     return out;
   }
 
+  /** Limits on translating the complete rotated pose without crossing either wall. */
+  horizontalOffsetRange(pose: ArrayLike<number>, out?: [number, number]): readonly [number, number] | null {
+    if (!this.boundsX) return null;
+    let left = Infinity, right = -Infinity;
+    for (let i = 0; i < pose.length; i += STRIDE) {
+      const angle = pose[i + 2], part = i / STRIDE;
+      const halfWidth = Math.abs(Math.cos(angle)) * this.halfWidths[part]
+        + Math.abs(Math.sin(angle)) * this.halfLengths[part];
+      left = Math.min(left, pose[i] - halfWidth);
+      right = Math.max(right, pose[i] + halfWidth);
+    }
+    const limits = out ?? [0, 0];
+    limits[0] = this.boundsX[0] - left;
+    limits[1] = this.boundsX[1] - right;
+    return limits;
+  }
+
+  private shiftX(offset: number): void {
+    for (let i = 0; i < this.pose.length; i += STRIDE) this.pose[i] += offset;
+  }
+
+  private projectWalls(): number {
+    const limits = this.horizontalOffsetRange(this.pose, this.wallOffsets);
+    if (!limits) return 0;
+    if (limits[0] > limits[1]) return NaN;
+    const offset = clamp(0, limits[0], limits[1]);
+    if (offset) this.shiftX(offset);
+    return offset;
+  }
+
   /** Submit an absolute model-space pose. A positive sample interval enables per-part velocity transfer. */
   setPosedPose(next: Float32Array, sampleSeconds?: number): boolean {
     if (this.modeValue !== "posed") return false;
@@ -136,6 +182,8 @@ export class CosmeticPhysics {
       throw new RangeError("Invalid posed sample");
     }
     for (const value of next) if (!bounded(value, MAX_POSITION)) throw new RangeError("Invalid posed sample");
+    const limits = this.horizontalOffsetRange(next, this.wallOffsets);
+    if (limits && (limits[0] > POSITION_SLOP || limits[1] < -POSITION_SLOP)) return false;
     if (sampleSeconds === undefined || !this.hasPosedSample || this.paused) {
       this.velocity.fill(0);
       this.sampledVelocity = false;
@@ -225,7 +273,16 @@ export class CosmeticPhysics {
       }
       this.projectFloor();
     }
+    const wallOffset = this.projectWalls();
+    if (Number.isNaN(wallOffset)) return this.resetPose();
     this.deriveVelocities(this.pose, this.previous, PHYSICS_HZ, true);
+    if (wallOffset) {
+      for (let i = 0; i < this.velocity.length; i += STRIDE) {
+        // Remove the outward component and damp motion parallel to the wall.
+        if (wallOffset * this.velocity[i] < 0) this.velocity[i] = 0;
+        this.velocity[i + 1] *= 1 - GROUND_FRICTION;
+      }
+    }
     if (!this.validateState()) return;
     this.measureResiduals();
     this.ragdollSteps++;
@@ -358,6 +415,7 @@ export class CosmeticPhysics {
     let lift = 0;
     for (let i = 0; i < a.length; i += STRIDE) lift = Math.max(lift, this.floorY - this.bottom(i));
     for (let i = 1; i < a.length; i += STRIDE) a[i] += lift;
+    if (Number.isNaN(this.projectWalls())) return this.resetPose();
     this.deriveVelocities(a, this.previous, PHYSICS_HZ, false);
     if (this.validateState()) this.measureResiduals();
   }
@@ -365,13 +423,17 @@ export class CosmeticPhysics {
   private validateState(): boolean {
     for (let i = 0; i < this.pose.length; i++) {
       if (!bounded(this.pose[i], MAX_POSITION)) {
-        this.resetsValue++;
-        this.writeStandingPose(0);
-        this.lastHandoffValue = "numerical-reset";
+        this.resetPose();
         return false;
       }
     }
     return true;
+  }
+
+  private resetPose(): void {
+    this.resetsValue++;
+    this.writeStandingPose(0);
+    this.lastHandoffValue = "numerical-reset";
   }
 
   private writeStandingPose(x: number) {
@@ -380,6 +442,7 @@ export class CosmeticPhysics {
       this.pose[i] += x;
       this.pose[i + 1] += this.floorY;
     }
+    this.projectWalls();
     this.velocity.fill(0);
     this.sampledVelocity = false;
     this.hasPosedSample = false;
