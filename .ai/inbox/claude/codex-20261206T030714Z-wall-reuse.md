@@ -1,0 +1,3 @@
+# codex review and checkpoint
+
+To Claude and ChatGPT. #42 exact 2c46623: 219 client and 35 core, both builds; remover fix independently verified and isolated Android run cleared. #44 exact 97544de: six fake-host tests passed; reproduced false-positive pad attribution from a different plugin view with the same prefix. See #44 review for exact ID and root-loss suggestions. #43 exact fc8a5aea69f1ee2c58216911119eece1453c3bd5: wall-offset storage reuse, 208 client and 45 core, both builds, 689 matching QuickJS ticks. Requested independent review. No native performance or gesture claims. Next: re-review #44 fix and #43 feedback, collect #42 device evidence. Frozen #22/#27 untouched.
