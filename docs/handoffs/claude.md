@@ -415,3 +415,15 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
     - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
     - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
     - there are 2 mounts per episode.
+
+## 18. Static pet: per-frame images + lazy atlases (branch `claude/static-frame-images`, from develop `6ced17c`)
+- **Why:** low-end Android (priority 5). The static pet mounted the whole body atlas (576×432 px source), sized and shifted inside a clip box, just to show one 72×72 cell. The same was done for the face atlas. Every pose remount sends and decodes that whole atlas.
+- **Per-frame images.** `SpriteLibrary.frameUri(appearance, kind, index)` encodes one frame as its own indexed PNG, in an LRU of 16. `layoutStaticPose(..., frames)` then gives each image exactly its clip box (`atlasW = w`, offsets 0). The on-screen geometry is unchanged, and the tree shape is unchanged (clip view + image).
+- **Lazy atlases.** Atlas `uri` is now encoded on first read. The animated renderer and the renderer diagnostic still read it; the static path never does.
+- **Measured** in standalone QuickJS (quickjs-emscripten 0.31, cloud x64; **not ARM, not the Phoenix host**): static startup encode went from about 426 ms (3 atlases + geometry) to 57–86 ms (geometry + 2 frames). Encoding all three atlases on demand costs about 315 ms.
+- **Not measured:** the host's decoded bitmap size or memory. That needs a device run.
+- **Tests:**
+  - `tests/client/static-frame-images.test.ts` (3): every body and face frame decodes to exactly its atlas cell's pixels and palette; LRU and clamping; geometry is identical at sizes 40/72/128 with an image area ≥ 8× smaller.
+  - `perf-storage` cache test updated for the lazy encode, and a new test checks that the static path encodes 0 atlases.
+  - `npm run test:all` → vitest 212/212, core 35/35. Production bundle 158942 bytes.
+- **Device check needed:** the pet looks identical (same pose, face position and crispness), and pose changes still show the right frame.

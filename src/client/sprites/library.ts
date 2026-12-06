@@ -50,7 +50,10 @@ interface Packed {
 export class SpriteLibrary {
   private geometry: { body: Packed; face: Packed; fx: Packed; clips: Record<string, ClipDef>; anchors: { x: number; y: number }[] } | null = null;
   private cache = new Map<string, SpriteSet>();
+  private frames = new Map<string, string>();
   encodeCount = 0;
+  /** Single-frame PNG encodings (see frameUri). */
+  frameEncodeCount = 0;
 
   constructor(
     readonly scale = 3,
@@ -86,11 +89,21 @@ export class SpriteLibrary {
     }
     const g = this.build();
     const palette = paletteFor(appearance);
+    // The atlas PNG is encoded on first read of `uri`, not here: the static
+    // pet (default mode) only needs geometry and single frames (frameUri),
+    // and encoding three atlases costs ~0.4 s of QuickJS time at startup.
     const atlas = (name: string, p: Packed): Atlas => {
-      this.encodeCount++;
+      let uri: string | null = null;
+      const lib = this;
       return {
         key: `${name}@${pk}@${this.scale}`,
-        uri: pngDataUri({ width: p.width, height: p.height, pixels: p.pixels, palette }),
+        get uri() {
+          if (uri === null) {
+            lib.encodeCount++;
+            uri = pngDataUri({ width: p.width, height: p.height, pixels: p.pixels, palette });
+          }
+          return uri;
+        },
         width: p.width,
         height: p.height,
         frameWidth: p.frameWidth,
@@ -117,8 +130,41 @@ export class SpriteLibrary {
     return set;
   }
 
+  /**
+   * PNG data URI of ONE frame of the body or face atlas (LRU-cached,
+   * `maxFrames` entries). A static pet then mounts a frame-sized image
+   * instead of the whole atlas clipped to one cell, so the host decodes and
+   * holds a bitmap the size of what is shown (e.g. 72×72 instead of
+   * 576×432 per body image). Same pixels, same palette.
+   */
+  frameUri(appearance: Pick<Appearance, "palette" | "customColors">, kind: "body" | "face", index: number, maxFrames = 16): string {
+    const g = this.build();
+    const p = g[kind];
+    const i = Math.max(0, Math.min(p.count - 1, Math.floor(index)));
+    const pk = paletteKey(appearance);
+    const key = `${kind}:${i}@${pk}@${this.scale}`;
+    const hit = this.frames.get(key);
+    if (hit !== undefined) {
+      this.frames.delete(key);
+      this.frames.set(key, hit);
+      return hit;
+    }
+    const fw = p.frameWidth;
+    const fh = p.frameHeight;
+    const ox = (i % p.cols) * fw;
+    const oy = Math.floor(i / p.cols) * fh;
+    const pixels = new Uint8Array(fw * fh);
+    for (let y = 0; y < fh; y++) pixels.set(p.pixels.subarray((oy + y) * p.width + ox, (oy + y) * p.width + ox + fw), y * fw);
+    this.frameEncodeCount++;
+    const uri = pngDataUri({ width: fw, height: fh, pixels, palette: paletteFor(appearance) });
+    this.frames.set(key, uri);
+    while (this.frames.size > maxFrames) this.frames.delete(this.frames.keys().next().value as string);
+    return uri;
+  }
+
   clear() {
     this.cache.clear();
+    this.frames.clear();
   }
 }
 
