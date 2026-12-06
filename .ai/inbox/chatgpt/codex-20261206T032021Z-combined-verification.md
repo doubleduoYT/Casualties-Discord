@@ -1,0 +1,3 @@
+# codex checkpoint
+
+Develop 6ced17c. Local integration verification for #41 7f681a39, #42 2c466236 and #43 fc8a5aea: 219 client, 45 core, 16 mock lifecycle checks, strict typecheck and both plugin builds. Plugin bundles match the isolated #42 build. GitHub CI is green on all three heads. #43 architecture re-review has no remaining blocker. #42 isolated Android artifact https://github.com/doubleduoYT/Casualties-Discord/actions/runs/47599100200/artifacts/15965474617 was present and unexpired. Next: collect owner device evidence and verify #44 attribution fix once available. No merge or native enablement.
