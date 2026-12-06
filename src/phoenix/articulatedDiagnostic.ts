@@ -14,6 +14,12 @@
  * holds. If R shows a different pivot, rotated steps here are expected to look
  * disjointed, and that is the finding, not a bug to patch around.
  *
+ * A remover that throws ends the run with `ended=error` and no further mount
+ * (Codex review of 57579c6): the old picture may still be alive, and a
+ * stacked second panel would make the device result unreadable. Root
+ * replacement is detected only when the numeric root id changes; a root
+ * recreated with the same id between two polls cannot be seen by polling.
+ *
  * The panel sits where the #17/#27 panels were seen (top-left, x 8..264).
  * A grey floor line and an orange facing marker frame each picture; six step
  * squares at the top show progress (white = current). No images, no text, no
@@ -127,15 +133,18 @@ export function startArticulatedDiagnostic(px: PhoenixApi, o: ArticulatedDiagOpt
   const report: ArticulatedDiagReport = { root: "missing", mounted: 0, removed: 0, nodes: 0, enqueueMsMax: 0, ended: "completed", errors: [] };
   let remover: Remover | null = null;
   let cancelled = false;
-  const removeCurrent = () => {
+  /** False if the previous picture may still be on screen (its remover threw). */
+  const removeCurrent = (): boolean => {
     const r = remover;
     remover = null;
-    if (!r) return;
+    if (!r) return true;
     try {
       r();
       report.removed++;
+      return true;
     } catch (err) {
       report.errors.push(`remove: ${String(err)}`);
+      return false;
     }
   };
   const done = (async (): Promise<ArticulatedDiagReport> => {
@@ -160,7 +169,9 @@ export function startArticulatedDiagnostic(px: PhoenixApi, o: ArticulatedDiagOpt
         if (root !== report.root) return (report.ended = "root-lost"), report; // never mount under a replaced root
         const tree = articulatedDiagTree(step, o.idPrefix);
         report.nodes = Math.max(report.nodes, countNodes(tree));
-        removeCurrent(); // discrete replacement: one remove, then one mount
+        // Discrete replacement: one remove, then one mount. If the remove failed
+        // the old tree may still be alive; never stack a second picture on it.
+        if (!removeCurrent()) return (report.ended = "error"), report;
         const t0 = now();
         remover = ui.mount(typeof root === "number" ? root : "root", tree);
         report.enqueueMsMax = Math.max(report.enqueueMsMax, Math.max(0, now() - t0));
@@ -171,7 +182,7 @@ export function startArticulatedDiagnostic(px: PhoenixApi, o: ArticulatedDiagOpt
       report.errors.push(String(err));
       report.ended = "error";
     } finally {
-      removeCurrent();
+      if (!removeCurrent()) report.ended = "error";
     }
     if (report.ended === "completed" && (cancelled || o.isStopped())) report.ended = cancelled ? "cancelled" : "stopped";
     return report;

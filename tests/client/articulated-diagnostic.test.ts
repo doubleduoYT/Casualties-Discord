@@ -127,6 +127,45 @@ describe("articulated pose diagnostic (fake host, sunbird mode)", () => {
     expect(fake.nodes.size).toBe(0);
   });
 
+  it("stops with ended=error and mounts nothing more when a remover throws (no stacked pictures)", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    let mounts = 0;
+    const px = {
+      ...fake.px,
+      ui: {
+        ...fake.px.ui,
+        mount: (parent: number | "root", node: MountNode) => {
+          const real = fake.px.ui.mount!(parent, node);
+          mounts++;
+          // The first picture's remover fails and leaves the tree alive (Codex repro).
+          return mounts === 1 ? () => { throw new Error("remover failed"); } : real;
+        },
+      },
+    };
+    const run = startArticulatedDiagnostic(px, { idPrefix: "p.", dwellMs: 250, isStopped: () => false });
+    let report: Awaited<typeof run.done> | null = null;
+    void run.done.then((r) => (report = r));
+    await drive(fake, () => report !== null);
+    expect(report).toMatchObject({ mounted: 1, removed: 0, ended: "error" });
+    expect(report!.errors).toEqual(["remove: Error: remover failed"]);
+    expect(mounts).toBe(1);
+    expect(fake.mountedNodes().filter((n) => n.props.accessibilityId === "p.adiag.panel")).toHaveLength(1); // only the stuck one
+  });
+
+  it("reports ended=error when the final remove fails", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    let mounts = 0;
+    const px = { ...fake.px, ui: { ...fake.px.ui, mount: (parent: number | "root", node: MountNode) => {
+      const real = fake.px.ui.mount!(parent, node);
+      return ++mounts === 6 ? () => { throw new Error("late"); } : real;
+    } } };
+    const run = startArticulatedDiagnostic(px, { idPrefix: "p.", dwellMs: 250, isStopped: () => false });
+    let report: Awaited<typeof run.done> | null = null;
+    void run.done.then((r) => (report = r));
+    await drive(fake, () => report !== null);
+    expect(report).toMatchObject({ mounted: 6, removed: 5, ended: "error" });
+  });
+
   it("cancel() removes the current picture synchronously and is idempotent", async () => {
     const fake = createFakePhoenix({ mirror: "sunbird" });
     const run = startArticulatedDiagnostic(fake.px, { idPrefix: "p.", isStopped: () => false });

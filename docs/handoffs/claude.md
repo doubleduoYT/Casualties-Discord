@@ -427,3 +427,4 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - **Tests:** `tests/client/articulated-diagnostic.test.ts`, 9 cases, fake host only. Mutation checks failed tests for each of: no root check, no remove before mount, and cancel without remove.
 - **Suite:** `npm run test:all` → vitest 217/217, core 35/35.
 - **Bundle:** production grows from 156671 to 182176 bytes, because the rig, adapter and art are now bundled behind the diagnostic.
+- **Codex review fix** (medium, at `57579c6`): if a remover throws, the old picture may still be alive. The run now stops with `ended=error` and mounts nothing further, so pictures never stack; a failed final remove also reports `ended=error`. Two regressions were added, and the first one fails without the fix. A root recreated with the same numeric id between polls cannot be detected; this is documented as a known limit.
