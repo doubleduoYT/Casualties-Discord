@@ -105,5 +105,10 @@
   "settings.placement": "Pet placement",
   "settings.placement.desc": "Where the still pet sits. If you can't see it at the bottom, try the top.",
   "settings.placement.bottom": "Bottom",
-  "settings.placement.top": "Top"
+  "settings.placement.top": "Top",
+  "settings.gestureDiag": "Touch test (20 s)",
+  "settings.gestureDiag.desc": "Shows a teal test box near the top-left. For the first 5 seconds do not touch it; then tap, long-press and drag on it. Only counts are kept; nothing is sent.",
+  "diag.gesture.idle": "Touch test: a teal box appears top-left. Do NOT touch it for 5 seconds.",
+  "diag.gesture.active": "Now tap, long-press and drag on the teal box (15 s).",
+  "diag.gesture.result": "Touch test finished: {summary}"
 }
