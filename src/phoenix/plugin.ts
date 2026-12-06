@@ -17,6 +17,7 @@ import { SimulationHost, type OutcomeEvent } from "../client/sim/simulationHost"
 import { PALETTE_IDS } from "../client/sprites/palettes";
 import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
+import { formatArticulatedDiag, startArticulatedDiagnostic, type ArticulatedDiagReport, type ArticulatedDiagRun } from "./articulatedDiagnostic";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
 import { StaticPetView } from "./staticPet";
@@ -45,6 +46,8 @@ export interface PluginHandle {
     attachedEvents: string[];
     /** Last renderer diagnostic report (CLIENT-003), if one ran. */
     lastDiag: DiagReport | null;
+    /** Last articulated pose diagnostic report (LIMB-RENDER-002), if one ran. */
+    lastArticulatedDiag: ArticulatedDiagReport | null;
   };
 }
 
@@ -58,6 +61,8 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   let diagRunning = false;
   let diagRun: DiagRun | null = null;
   let lastDiag: DiagReport | null = null;
+  let adiagRun: ArticulatedDiagRun | null = null;
+  let lastArticulatedDiag: ArticulatedDiagReport | null = null;
 
   // ---------------------------------------------------------- simulation
   // The core (or, until INT-001, the mock) owns all gameplay state. The
@@ -120,6 +125,23 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
           const summary = formatDiag(r);
           px.log.info("[device-validation] renderer-diag", summary, ...r.errors);
           if (!stopped) px.ui.toast(i18n.t("diag.result", { summary }));
+        });
+      },
+      articulatedDiagnostic: () => {
+        if (diagRunning || stopped) {
+          if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
+          return;
+        }
+        diagRunning = true;
+        px.ui.toast(i18n.t("diag.articulated.running"));
+        adiagRun = startArticulatedDiagnostic(px, { idPrefix, isStopped: () => stopped });
+        void adiagRun.done.then((r) => {
+          diagRunning = false;
+          adiagRun = null;
+          lastArticulatedDiag = r;
+          const summary = formatArticulatedDiag(r);
+          px.log.info("[device-validation] articulated-diag", summary, ...r.errors);
+          if (!stopped) px.ui.toast(i18n.t("diag.articulated.result", { summary }));
         });
       },
     }),
@@ -376,6 +398,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     }
     menus?.closePage();
     diagRun?.cancel(); // synchronous: pending promises may never run after unload
+    adiagRun?.cancel();
     for (const r of removers) {
       try {
         r();
@@ -409,6 +432,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       ready,
       get lastDiag() {
         return lastDiag;
+      },
+      get lastArticulatedDiag() {
+        return lastArticulatedDiag;
       },
       get frames() {
         return frames;

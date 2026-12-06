@@ -105,5 +105,9 @@
   "settings.placement": "Pet placement",
   "settings.placement.desc": "Where the still pet sits. If you can't see it at the bottom, try the top.",
   "settings.placement.bottom": "Bottom",
-  "settings.placement.top": "Top"
+  "settings.placement.top": "Top",
+  "settings.articulatedDiag": "Articulated pose test (18 s)",
+  "settings.articulatedDiag.desc": "Test only, not the pet: shows a 16-part placeholder body near the top-left in three poses (stand, rest, sleep), facing right then left, 3 seconds each. Tell us what you saw.",
+  "diag.articulated.running": "Pose test (18 s), top-left: stand, rest, sleep facing right, then left. Are the limbs joined? Does it sit on the grey line? Does it face the orange marker? Any flicker between pictures?",
+  "diag.articulated.result": "Pose test finished: {summary}"
 }

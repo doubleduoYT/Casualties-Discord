@@ -415,3 +415,16 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
     - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
     - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
     - there are 2 mounts per episode.
+
+## 16. Articulated pose diagnostic (branch `claude/articulated-diag`, from develop `6ced17c`)
+- **Purpose:** device evidence for LIMB-RENDER-002 gate 1/4. A settings button, "Articulated pose test (18 s)", shows the procedural 16-part body in stand/rest/sleep facing right, then left. Each picture is held 3 s, and each step is **one remove + one mount** of a static tree. It is not the production renderer and not a pet setting.
+- **Rotation:** rest/sleep use native `rotation` under the **centre-pivot hypothesis**, for observation only. #27 row R decides whether that holds.
+- **Lifecycle:**
+  - The root is checked before every step; if it is replaced, the run stops (`ended=root-lost`).
+  - `cancel()` removes synchronously.
+  - It is exclusive with the renderer diagnostic, and the static pet stays untouched.
+- **Report:** `root= steps=6/6 nodes= enqueueMsMax= removed= ended= errors=`. `enqueueMsMax` is JS enqueue time only.
+- **Tests:** `tests/client/articulated-diagnostic.test.ts`, 9 cases, fake host only. Mutation checks failed tests for each of: no root check, no remove before mount, and cancel without remove.
+- **Suite:** `npm run test:all` → vitest 217/217, core 35/35.
+- **Bundle:** production grows from 156671 to 182176 bytes, because the rig, adapter and art are now bundled behind the diagnostic.
+- **Codex review fix** (medium, at `57579c6`): if a remover throws, the old picture may still be alive. The run now stops with `ended=error` and mounts nothing further, so pictures never stack; a failed final remove also reports `ended=error`. Two regressions were added, and the first one fails without the fix. A root recreated with the same numeric id between polls cannot be detected; this is documented as a known limit.
