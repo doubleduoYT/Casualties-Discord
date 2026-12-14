@@ -508,30 +508,41 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - **#45 integrated:** develop and `claude/static-frame-images` are merged in. The legacy fallback (`SpritePicture`) uses frame-sized images and lazy atlases.
 - **Tests:** vitest 247/247, core 46/46, mock-host 16/16, both builds (preview 197013 B, production 199344 B).
 
-### 20. Articulated skins (`claude/articulated-skins`, stacked on #50)
-- **Design source:** #49 (semantic skin architecture). Manifest format `casualties-discord.skin` v1 (`src/client/skins/manifest.ts`):
-  - per-part textures for the 16 rig parts; optional `left` (authored left-facing) texture, `size`, `pivot` (UV of the joint), `faceOverlay` (head only), face `variants`, and up to 4 `decorations` per part (key, texture, offset, size, layer `order` in [-4, 4]);
-  - strict keys and **transactional** validation: any error rejects the whole pack and nothing is applied;
-  - safe relative paths only (`[a-z0-9_-]` segments, `.png`, ≤ 64 chars): no `..`, absolute paths, URLs or backslashes;
-  - limits: manifest 16 K chars, 64 files, 64 KiB per file, 512 KiB total, 128 px per side, 128 K decoded pixels.
+### 20. Articulated skins (`claude/articulated-skins`, PR #56, stacked on #50 and Codex's #52)
+- **One schema.** The manifest format, its validation and the appearance lookup are Codex's core module `src/core/experimental/skins/manifest.ts` (#52, from the #49 design), merged into this branch.
+  - The client does not define a second format. A first draft of mine (`411b49b`, own `casualties-discord.skin` format) was replaced by the core schema before review.
+- **Client pack reader** (`src/client/skins/manifest.ts`):
+  - takes the pack as a map of path → bytes;
+  - checks file count, size and core path rules;
+  - runs core `SkinSelection.selectPack` with real metadata from each PNG header and byte length; headers are checked against a stricter client pixel budget before anything is decoded;
+  - decodes with the bounded reader;
+  - is transactional: any error and nothing is applied.
+  - Client limits (all ≤ core): 64 files, 64 KiB per file, 512 KiB total, 128 px per side, 128 K decoded pixels.
 - **PNG reader** (`pngDecode.ts`): own bounded decoder (stored/fixed/dynamic inflate; 8-bit; grey, RGB, palette (+tRNS), grey-alpha, RGBA; non-interlaced). Inflate output is capped at the size the header implies. CRCs are not verified.
-- **Rendering:**
-  - `skinArt()` maps a skin onto the procedural part art; missing parts keep the built-in art.
-  - A face variant replaces the base texture; an authored `left` is used only without a variant; otherwise a right-authored texture is mirrored when facing left.
-  - Decorations with negative order draw below the part, others above.
-  - Textured parts always go through the software raster path (`partRaster.ts`, nearest-texel sampling, alpha < 128 falls through to what lies below). In native rotation mode, a frame with any textured part falls back to raster. **No full-body sprite**: each part stays its own image on its own joint.
-  - Decoding is lazy (on first selection) and cached once per skin; part images use the existing LRU of 96.
-- **Example pack:** the original "Patchwork" pack is built in code (`examplePack.ts`). Hands are deliberately omitted to exercise the fallback.
+- **Rendering** (`skinArt.ts`):
+  - lookup goes through core `resolveAppearance(part, face, condition)`; the expression id is the client face name, and the condition is `incapacitated` while incapacitated (more ids to agree with Codex);
+  - `imageBox` places each image so its UV pivot lies on the attachment. An authored left image uses its own pivot, unmirrored, and a right image is mirrored when facing left. A test checks this equals core `mapTexture` for both facings, four angles, pivots and attachments;
+  - decorations keep core layer order (negative draws behind the part) and support authored left art;
+  - face rule: a head with any expression art draws its own face; otherwise the procedural face is drawn on top;
+  - missing parts keep the built-in art;
+  - textured parts always use the software raster path, so **no full-body sprite**: each part is its own image on its own joint;
+  - decoding is lazy and cached once per skin; part images use the LRU of 96.
+- **Example pack:** the original "Patchwork" pack is generated in code in the core schema. Hands are omitted on purpose (fallback). It has head expressions, an `incapacitated` condition, an authored left head, and scarf/bow decorations.
 - **Settings:**
-  - `skin` select: default / Patchwork. An unknown id or a pack failing validation draws the default and logs a warning.
-  - **No import UI**: there is no verified Sunbird file-picker or file-read API, so importing is not offered. The setting text says so.
-  - No preview screen beyond the live pet.
+  - `skin` select: default / Patchwork. An unknown id or a failing pack keeps the default and logs a warning.
+  - **No import UI**: there is no verified Sunbird file API, and the setting text says so.
 - **Tests:**
-  - `tests/client/skins.test.ts` (13): decoder vs our encoder and vs Node zlib dynamic-Huffman RGBA with all filters; rejections (non-PNG, 16-bit, interlaced, oversized, truncated, inflate bomb); safe paths; 15 invalid-manifest cases; bad files and budgets; fallback, variants, left, decoration order, cache; pivot; flipX orientation; transparency fall-through; cache keys; skinned picture on the fake host (images only, no rotation prop, skin switch remounts once); registry.
-  - QuickJS (+2, both bundles): the patchwork skin decodes and draws with ≥ 14 images and no rotation prop. First picture ≈ 42–45 ms including decode on x64 QuickJS (not a device).
-  - Browser visual check (Chromium, not device): all 10 poses in both facings show the textured parts on their joints.
-  - Totals: vitest 262/262 (incl. QuickJS 14), core 46/46, mock-host 16/16. Builds: preview 226628 B, production 228959 B (≈ +29 KB for the decoder and the example pack).
+  - `tests/client/skins.test.ts` (17):
+    - decoder vs our encoder and Node zlib (dynamic Huffman, all filters); rejections;
+    - client ≤ core limits; core path rules; 14 invalid-manifest cases (including byte-length and size mismatch); bad files and budgets;
+    - lookup, fallback, face rule, condition priority;
+    - pivot and authored-left vs core `mapTexture`; decoration left art in the frame; flipX; transparency; cache keys;
+    - fake-host picture (images only, no rotation prop, one remount per skin switch); registry.
+  - Mutations: unmirrored authored-left pivot (2 fail); decoration left art ignored (1 fail).
+  - QuickJS (+2): the patchwork skin decodes and draws in both bundles; first picture ≈ 59–75 ms including decode on x64 QuickJS (not a device).
+  - Chromium visual check of 10 poses / both facings (browser only).
+  - Totals: vitest 266/266, core 50/50 (incl. #52), mock-host 16/16, typecheck. Builds: preview 229112 B, production 231446 B.
 - **Not done / blocked:**
   - import of user packs (no verified file API);
-  - an adapter for C:U-compatible skins (needs a separate permission record);
-  - device verification of every item above.
+  - a C:U-compatible adapter (needs a separate permission record);
+  - device verification of all of the above.

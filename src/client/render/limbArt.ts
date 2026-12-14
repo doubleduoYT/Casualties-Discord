@@ -65,6 +65,8 @@ export interface DetailArt {
   texture?: TextureRef;
   /** Draw order relative to the base: negative = behind it, else in front (default). */
   order?: number;
+  /** Separately authored left-facing art for a textured detail: its own texture and box, used unflipped. */
+  left?: { texture: TextureRef; x: number; y: number; w: number; h: number };
 }
 
 export interface PartArt {
@@ -76,6 +78,8 @@ export interface PartArt {
   textureLeft?: TextureRef;
   /** Texture box in the part's local frame (model units): centre and size. Defaults to the part box. */
   box?: { cx: number; cy: number; w: number; h: number };
+  /** Box of `textureLeft` (its own size and pivot); defaults to `box`. */
+  boxLeft?: { cx: number; cy: number; w: number; h: number };
 }
 
 const d = (name: string, x: number, y: number, w: number, h: number, color: number): DetailArt => Object.freeze({ name, x, y, w, h, color });
@@ -176,16 +180,18 @@ export function articulatedFrame(
     const a = art[id] ?? FALLBACK_ART;
     const k = it.far ? FAR_SHADE : 1;
     const detail = (det: DetailArt) => {
-      const [cx, cy] = screenPointOf(it, det.x, det.y, s);
-      const r: ArtRect = { key: `${id}.${det.name}`, part: id, cx, cy, w: det.w * s, h: det.h * s, rotationDeg: it.rotationDeg, color: shade(det.color, k) };
-      if (det.texture) r.tex = { ref: det.texture, flipX: it.mirror, shade: k };
+      const g = it.mirror && det.left ? det.left : det;
+      const [cx, cy] = screenPointOf(it, g.x, g.y, s);
+      const r: ArtRect = { key: `${id}.${det.name}`, part: id, cx, cy, w: g.w * s, h: g.h * s, rotationDeg: it.rotationDeg, color: shade(det.color, k) };
+      if (it.mirror && det.left) r.tex = { ref: det.left.texture, flipX: false, shade: k };
+      else if (det.texture) r.tex = { ref: det.texture, flipX: it.mirror, shade: k };
       rects.push(r);
     };
     for (const det of a.details) if ((det.order ?? 0) < 0) detail(det);
     if (a.texture) {
-      const box = a.box ?? { cx: 0, cy: 0, w: it.w / s, h: it.h / s };
-      const [cx, cy] = screenPointOf(it, box.cx, box.cy, s);
       const left = it.mirror && a.textureLeft !== undefined;
+      const box = (left ? a.boxLeft ?? a.box : a.box) ?? { cx: 0, cy: 0, w: it.w / s, h: it.h / s };
+      const [cx, cy] = screenPointOf(it, box.cx, box.cy, s);
       rects.push({ key: id, part: id, cx, cy, w: box.w * s, h: box.h * s, rotationDeg: it.rotationDeg, color: shade(a.color, k), tex: { ref: left ? a.textureLeft! : a.texture, flipX: it.mirror && !left, shade: k } });
     } else rects.push({ key: id, part: id, cx: it.cx, cy: it.cy, w: it.w, h: it.h, rotationDeg: it.rotationDeg, color: shade(a.color, k) });
     for (const det of a.details) if ((det.order ?? 0) >= 0) detail(det);

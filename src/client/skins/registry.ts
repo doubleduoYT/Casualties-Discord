@@ -23,7 +23,7 @@ export class SkinRegistry {
     const pack = id === "patchwork" ? patchworkPack() : null;
     let skin: LoadedSkin | null = null;
     if (pack) {
-      const r = loadSkinPack(pack.manifest, pack.files);
+      const r = loadSkinPack(id, pack.manifest, pack.files);
       if (r.ok) skin = r.skin;
       else {
         this.lastErrors = r.errors;

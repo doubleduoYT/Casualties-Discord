@@ -6,14 +6,14 @@
  * imported pack would use:
  *  - per-part textures for head, torso, arms, forearms, thighs, shins, feet, tail;
  *  - hands deliberately omitted (missing-part fallback to the placeholder);
- *  - head expression variants (happy, sleep, hurt, bliss) with its own eyes
- *    (faceOverlay off) and a separately authored left-facing head;
+ *  - head expressions (happy, sleep, hurt, bliss) with its own eyes, an
+ *    `incapacitated` condition, and a separately authored left-facing head;
  *  - decorations: a scarf in front of the upper torso, a bow behind the tail.
+ * The manifest uses the core semantic skin schema (#52).
  * Files are generated lazily on first use, encoded as indexed PNG.
  */
 import { PixelCanvas } from "../sprites/canvas";
 import { encodeIndexedPng } from "../sprites/png";
-import { SKIN_FORMAT, SKIN_VERSION } from "./manifest";
 
 /** Index → ARGB. 0 is transparent. */
 const PAL = [0x00000000, 0xff2a9d8f, 0xff1f6f66, 0xffe9c46a, 0xffe76f51, 0xfff4f1de, 0xff264653, 0xfff2a7a0, 0xffffffff];
@@ -118,40 +118,41 @@ export function patchworkPack(): SkinPackFiles {
     return path;
   };
   const limb = (name: string, wU: number, lU: number, patch: number, seed: number) => add(`limbs/${name}.png`, panel(...dims(wU, lU), patch, seed));
+  // Core schema (#52): sizes in model units (body heights), UV pivots (v down).
+  const img = (texture: string, width: number, height: number, pivotX = 0.5, pivotY = 0.5) => ({ texture, width, height, pivotX, pivotY });
+  const headLook = (face: "normal" | "happy" | "sleep" | "hurt" | "bliss") => ({ right: img(add(`head/${face}.png`, head(face)), 0.16, 0.18) });
   const parts: Record<string, unknown> = {
     head: {
-      texture: add("head/normal.png", head("normal")),
-      left: add("head/normal-left.png", head("normal", true)),
-      faceOverlay: false,
-      variants: { happy: add("head/happy.png", head("happy")), bliss: add("head/bliss.png", head("bliss")), sleep: add("head/sleep.png", head("sleep")), hurt: add("head/hurt.png", head("hurt")) },
+      // The base also has authored left-facing art (its own coral ear).
+      base: { right: img(add("head/normal.png", head("normal")), 0.16, 0.18), left: img(add("head/normal-left.png", head("normal", true)), 0.16, 0.18) },
+      expressions: { happy: headLook("happy"), bliss: headLook("bliss"), sleep: headLook("sleep"), hurt: headLook("hurt") },
+      conditions: { incapacitated: headLook("hurt") },
     },
     upperTorso: {
-      texture: limb("upper-torso", 0.21, 0.22, O, 2),
-      decorations: [{ key: "scarf", texture: add("deco/scarf.png", scarf()), offset: [0, 0.085], size: [0.23, 0.07], order: 1 }],
+      base: { right: img(limb("upper-torso", 0.21, 0.22, O, 2), 0.21, 0.22) },
+      decorations: [{ id: "scarf", appearance: { right: img(add("deco/scarf.png", scarf()), 0.23, 0.07) }, x: 0, y: 0.085, layer: 1 }],
     },
-    lowerTorso: { texture: limb("lower-torso", 0.17, 0.16, C, 5) },
+    lowerTorso: { base: { right: img(limb("lower-torso", 0.17, 0.16, C, 5), 0.17, 0.16) } },
     tail: {
-      texture: limb("tail", 0.22, 0.045, O, 1),
-      decorations: [{ key: "bow", texture: add("deco/bow.png", bow()), offset: [-0.08, 0], size: [0.06, 0.05], order: -1 }],
+      base: { right: img(limb("tail", 0.22, 0.045, O, 1), 0.22, 0.045) },
+      decorations: [{ id: "bow", appearance: { right: img(add("deco/bow.png", bow()), 0.06, 0.05) }, x: -0.08, y: 0, layer: -1 }],
     },
   };
   const pairs: [string, number, number, number][] = [
     ["UpperArm", 0.055, 0.135, O], ["Forearm", 0.048, 0.125, C], ["Thigh", 0.082, 0.2, O], ["Shin", 0.058, 0.19, C], ["Foot", 0.105, 0.05, O],
   ];
   pairs.forEach(([seg, w, l, patch], i) => {
-    const path = limb(seg.toLowerCase(), w, l, patch, i + 1);
-    parts[`left${seg}`] = { texture: path };
-    parts[`right${seg}`] = { texture: path };
+    const look = { base: { right: img(limb(seg.toLowerCase(), w, l, patch, i + 1), w, l) } };
+    parts[`left${seg}`] = look;
+    parts[`right${seg}`] = look;
   });
-  const manifest = JSON.stringify({
-    format: SKIN_FORMAT,
-    version: SKIN_VERSION,
-    id: "patchwork",
-    name: "Patchwork (example)",
-    author: "claude (Casualties: Discord project)",
-    license: "Project-owned original example; no third-party material",
-    parts,
+  // Hands are deliberately absent: the renderer falls back to the placeholder.
+  const textures = [...files].map(([path, bytes]) => {
+    const pixelWidth = (bytes[16] << 24 | bytes[17] << 16 | bytes[18] << 8 | bytes[19]) >>> 0;
+    const pixelHeight = (bytes[20] << 24 | bytes[21] << 16 | bytes[22] << 8 | bytes[23]) >>> 0;
+    return { path, pixelWidth, pixelHeight, byteLength: bytes.length };
   });
+  const manifest = JSON.stringify({ version: 1, textures, parts });
   cached = { manifest, files };
   return cached;
 }

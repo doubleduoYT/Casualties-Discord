@@ -6,17 +6,20 @@ import { deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { MockSimulation } from "../../src/client/dev-mocks/mockSimulation";
 import { FACE_ART } from "../../src/client/render/articulatedPoses";
+import { articulatedFrame } from "../../src/client/render/limbArt";
 import { PartRasterCache, rasterizePart } from "../../src/client/render/partRaster";
 import { SimulationHost } from "../../src/client/sim/simulationHost";
 import { patchworkPack } from "../../src/client/skins/examplePack";
-import { isSafeSkinPath, loadSkinPack, SKIN_FORMAT, SKIN_LIMITS, type LoadedSkin } from "../../src/client/skins/manifest";
+import { CLIENT_SKIN_LIMITS as SKIN_LIMITS, loadSkinPack, type LoadedSkin } from "../../src/client/skins/manifest";
+import { mapTexture, SKIN_LIMITS as CORE_LIMITS, texturePath, type TextureTransform } from "../../src/core/experimental/skins/manifest";
 import { decodePng, SkinImageError } from "../../src/client/skins/pngDecode";
 import { SkinRegistry } from "../../src/client/skins/registry";
-import { skinArt, textureBox } from "../../src/client/skins/skinArt";
+import { imageBox, skinArt, skinCondition } from "../../src/client/skins/skinArt";
 import { encodeIndexedPng } from "../../src/client/sprites/png";
 import { SpriteLibrary } from "../../src/client/sprites/library";
 import { ArticulatedPicture } from "../../src/phoenix/articulatedPet";
 import { StaticPetView } from "../../src/phoenix/staticPet";
+import { screenPointOf, type DrawItem } from "../../src/client/render/limbPresentation";
 import { KinematicModel } from "../../src/core/experimental/limbs";
 import { createFakePhoenix } from "./fakes/fakePhoenix";
 
@@ -99,51 +102,62 @@ describe("PNG reader (bounded)", () => {
   });
 });
 
-describe("skin pack validation (transactional)", () => {
+describe("skin pack reader (core schema #52, transactional)", () => {
   const pack = patchworkPack();
   const manifest = () => JSON.parse(pack.manifest);
-  const load = (m: unknown, files: Map<string, Uint8Array> = pack.files) => loadSkinPack(typeof m === "string" ? m : JSON.stringify(m), files);
+  const load = (m: unknown, files: Map<string, Uint8Array> = pack.files) => loadSkinPack("t", typeof m === "string" ? m : JSON.stringify(m), files);
+  const tex = (path: string, bytes: Uint8Array) => ({ path, pixelWidth: (bytes[16] << 24 | bytes[17] << 16 | bytes[18] << 8 | bytes[19]) >>> 0, pixelHeight: (bytes[20] << 24 | bytes[21] << 16 | bytes[22] << 8 | bytes[23]) >>> 0, byteLength: bytes.length });
 
-  it("loads the original example pack: 14 textured parts, hands fall back, variants, left head, decorations, within budgets", () => {
+  it("client budgets never exceed the core pack limits", () => {
+    expect(SKIN_LIMITS.files).toBeLessThanOrEqual(CORE_LIMITS.textures);
+    expect(SKIN_LIMITS.maxSide).toBeLessThanOrEqual(CORE_LIMITS.imageEdge);
+    expect(SKIN_LIMITS.fileBytes).toBeLessThanOrEqual(CORE_LIMITS.imageBytes);
+    expect(SKIN_LIMITS.totalBytes).toBeLessThanOrEqual(CORE_LIMITS.packagedBytes);
+    expect(SKIN_LIMITS.totalPixels * 4).toBeLessThanOrEqual(CORE_LIMITS.decodedBytes);
+  });
+
+  it("loads the original example pack through the core validator: 14 parts, hands fall back, expressions, condition, left head, decorations", () => {
     const r = load(pack.manifest);
     if (!r.ok) throw new Error(r.errors.join("\n"));
-    const s = r.skin;
-    expect(Object.keys(s.parts)).toHaveLength(14);
-    expect(s.parts.leftHand).toBeUndefined();
-    expect(Object.keys(s.parts.head!.variants).sort()).toEqual(["bliss", "happy", "hurt", "sleep"]);
-    expect(s.parts.head!.left).toBeDefined();
-    expect(s.parts.head!.faceOverlay).toBe(false);
-    expect(s.parts.upperTorso!.decorations[0]).toMatchObject({ key: "scarf", order: 1 });
-    expect(s.parts.tail!.decorations[0]).toMatchObject({ key: "bow", order: -1 });
-    expect(s.pixels).toBeLessThanOrEqual(SKIN_LIMITS.totalPixels);
+    const p = r.skin.semantic.parts;
+    expect(Object.keys(p)).toHaveLength(14);
+    expect(p.leftHand).toBeUndefined();
+    expect(Object.keys(p.head!.expressions).sort()).toEqual(["bliss", "happy", "hurt", "sleep"]);
+    expect(Object.keys(p.head!.conditions)).toEqual(["incapacitated"]);
+    expect(p.head!.base.left).toBeDefined();
+    expect(p.upperTorso!.decorations[0]).toMatchObject({ id: "scarf", layer: 1 });
+    expect(p.tail!.decorations[0]).toMatchObject({ id: "bow", layer: -1 });
+    expect(r.skin.textures.size).toBe(r.skin.semantic.textures.length);
+    expect(r.skin.pixels).toBeLessThanOrEqual(SKIN_LIMITS.totalPixels);
     let bytes = 0;
     for (const b of pack.files.values()) bytes += b.length;
     expect(bytes).toBeLessThanOrEqual(SKIN_LIMITS.totalBytes);
   });
 
-  it("safe paths only", () => {
-    for (const p of ["head.png", "limbs/upper-arm.png", "a/b/c_1.png"]) expect(isSafeSkinPath(p), p).toBe(true);
-    for (const p of ["../x.png", "/abs.png", "a/../b.png", "http://x/y.png", "A.PNG", "x.gif", "a//b.png", "a\\b.png", ".hidden.png", "x.png ", "", "x".repeat(80) + ".png", 5])
-      expect(isSafeSkinPath(p), String(p)).toBe(false);
+  it("path rules are the core's", () => {
+    for (const p of ["head.png", "limbs/upper-arm.png", "a/b/c_1.png"]) expect(texturePath(p), p).toBe(p);
+    for (const p of ["../x.png", "/abs.png", "a/../b.png", "http://x/y.png", "x.gif", "a//b.png", "a\\b.png", ".hidden.png", "c:/x.png", "%2e%2e/x.png"])
+      expect(() => texturePath(p), p).toThrow(RangeError);
   });
 
-  it("every invalid manifest is rejected with errors and no skin", () => {
-    const bad: [string, (m: ReturnType<typeof manifest>) => unknown][] = [
-      ["format", (m) => ({ ...m, format: "other" })],
+  it("every invalid manifest is rejected with an error and no skin", () => {
+    type M = ReturnType<typeof manifest>;
+    const headTex = (m: M) => m.parts.head.base.right.texture;
+    const bad: [string, (m: M) => unknown][] = [
       ["version", (m) => ({ ...m, version: 2 })],
-      ["id", (m) => ({ ...m, id: "Bad ID" })],
       ["unknown top field", (m) => ({ ...m, script: "x" })],
-      ["unknown part", (m) => ({ ...m, parts: { ...m.parts, wing: { texture: "head/normal.png" } } })],
-      ["unsafe path", (m) => ({ ...m, parts: { ...m.parts, head: { texture: "../../etc/passwd.png" } } })],
-      ["missing file", (m) => ({ ...m, parts: { ...m.parts, head: { texture: "head/missing.png" } } })],
-      ["NaN pivot", (m) => ({ ...m, parts: { ...m.parts, head: { texture: "head/normal.png", pivot: [0.5, null] } } })],
-      ["pivot out of range", (m) => ({ ...m, parts: { ...m.parts, head: { texture: "head/normal.png", pivot: [1.5, 0] } } })],
-      ["size", (m) => ({ ...m, parts: { ...m.parts, head: { texture: "head/normal.png", size: [0, 1] } } })],
-      ["unknown variant", (m) => ({ ...m, parts: { ...m.parts, head: { texture: "head/normal.png", variants: { angry: "head/happy.png" } } } })],
-      ["faceOverlay not on head", (m) => ({ ...m, parts: { ...m.parts, tail: { texture: "limbs/tail.png", faceOverlay: true } } })],
-      ["duplicate decoration", (m) => ({ ...m, parts: { ...m.parts, tail: { texture: "limbs/tail.png", decorations: [{ key: "a", texture: "deco/bow.png", offset: [0, 0], size: [0.1, 0.1] }, { key: "a", texture: "deco/bow.png", offset: [0, 0], size: [0.1, 0.1] }] } } })],
-      ["too many decorations", (m) => ({ ...m, parts: { ...m.parts, tail: { texture: "limbs/tail.png", decorations: Array.from({ length: 5 }, (_, i) => ({ key: `d${i}`, texture: "deco/bow.png", offset: [0, 0], size: [0.1, 0.1] })) } } })],
-      ["empty parts", (m) => ({ ...m, parts: {} })],
+      ["unknown part", (m) => ({ ...m, parts: { ...m.parts, wing: m.parts.head } })],
+      ["undeclared texture", (m) => ({ ...m, parts: { ...m.parts, head: { base: { right: { ...m.parts.head.base.right, texture: "head/missing.png" } } } } })],
+      ["declared but missing file", (m) => ({ ...m, textures: [...m.textures, { path: "ghost.png", pixelWidth: 4, pixelHeight: 4, byteLength: 50 }] })],
+      ["byte length mismatch", (m) => ({ ...m, textures: m.textures.map((t: { path: string; byteLength: number }) => (t.path === headTex(m) ? { ...t, byteLength: t.byteLength + 1 } : t)) })],
+      ["size mismatch", (m) => ({ ...m, textures: m.textures.map((t: { path: string; pixelWidth: number }) => (t.path === headTex(m) ? { ...t, pixelWidth: t.pixelWidth + 1 } : t)) })],
+      ["NaN pivot", (m) => ({ ...m, parts: { ...m.parts, head: { base: { right: { ...m.parts.head.base.right, pivotX: null } } } } })],
+      ["pivot out of range", (m) => ({ ...m, parts: { ...m.parts, head: { base: { right: { ...m.parts.head.base.right, pivotY: 1.5 } } } } })],
+      ["zero size", (m) => ({ ...m, parts: { ...m.parts, head: { base: { right: { ...m.parts.head.base.right, width: 0 } } } } })],
+      ["bad expression id", (m) => ({ ...m, parts: { ...m.parts, head: { ...m.parts.head, expressions: { "Bad Id": m.parts.head.base } } } })],
+      ["duplicate decoration", (m) => ({ ...m, parts: { ...m.parts, tail: { ...m.parts.tail, decorations: [m.parts.tail.decorations[0], m.parts.tail.decorations[0]] } } })],
+      ["too many decorations", (m) => ({ ...m, parts: { ...m.parts, tail: { ...m.parts.tail, decorations: Array.from({ length: 5 }, (_, i) => ({ ...m.parts.tail.decorations[0], id: `d${i}` })) } } })],
+      ["unknown part field", (m) => ({ ...m, parts: { ...m.parts, head: { ...m.parts.head, faceOverlay: true } } })],
     ];
     for (const [name, mut] of bad) {
       const r = load(mut(manifest()));
@@ -157,50 +171,95 @@ describe("skin pack validation (transactional)", () => {
 
   it("rejects bad files: not PNG, oversized image, too large, too many, unsafe file names, over the pixel budget", () => {
     const m = manifest();
-    const withFile = (path: string, bytes: Uint8Array) => new Map([...pack.files, [path, bytes]]);
-    expect(load(m, withFile("head/normal.png", new TextEncoder().encode("not a png at all, not at all........."))).ok).toBe(false);
-    expect(load(m, withFile("head/normal.png", rgbaPng(SKIN_LIMITS.maxSide + 1, 2, () => [1, 1, 1, 255]))).ok).toBe(false);
-    expect(load(m, withFile("x.png", new Uint8Array(SKIN_LIMITS.fileBytes + 1))).ok).toBe(false);
-    expect(load(m, withFile("../evil.png", new Uint8Array(10))).ok).toBe(false);
+    const headPath = m.parts.head.base.right.texture as string;
+    const swap = (bytes: Uint8Array) => ({ m: { ...m, textures: m.textures.map((t: { path: string }) => (t.path === headPath ? tex(headPath, bytes) : t)) }, files: new Map([...pack.files, [headPath, bytes]]) });
+    const notPng = new TextEncoder().encode("not a png at all, not at all.........");
+    const big = rgbaPng(SKIN_LIMITS.maxSide + 1, 2, () => [1, 1, 1, 255]);
+    for (const bytes of [notPng, big]) {
+      const x = swap(bytes);
+      expect(load(x.m, x.files).ok).toBe(false);
+    }
+    expect(load(m, new Map([...pack.files, ["x.png", new Uint8Array(SKIN_LIMITS.fileBytes + 1)]])).ok).toBe(false);
+    expect(load(m, new Map([...pack.files, ["../evil.png", new Uint8Array(10)]])).ok).toBe(false);
     const many = new Map(pack.files);
     for (let i = 0; i < SKIN_LIMITS.files; i++) many.set(`extra/${i}.png`, new Uint8Array(1));
     expect(load(m, many).ok).toBe(false);
-    // 9 distinct 128×128 textures exceed the 128k decoded-pixel budget
-    const big = new Map<string, Uint8Array>();
+    // 9 distinct 128×128 textures exceed the client's 128k decoded-pixel budget (the core would allow them)
+    const files = new Map<string, Uint8Array>();
     const parts: Record<string, unknown> = {};
     ["head", "upperTorso", "lowerTorso", "tail", "leftThigh", "rightThigh", "leftShin", "rightShin", "leftFoot"].forEach((p, i) => {
-      big.set(`p${i}.png`, rgbaPng(128, 128, () => [i, 0, 0, 255]));
-      parts[p] = { texture: `p${i}.png` };
+      files.set(`p${i}.png`, rgbaPng(128, 128, () => [i, 0, 0, 255]));
+      parts[p] = { base: { right: { texture: `p${i}.png`, width: 0.1, height: 0.1, pivotX: 0.5, pivotY: 0.5 } } };
     });
-    const r = load({ ...m, parts }, big);
+    const r = load({ version: 1, textures: [...files].map(([p, b]) => tex(p, b)), parts }, files);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors.join(" ")).toMatch(/pixel budget/);
   });
 });
 
 describe("skin art and texture orientation", () => {
-  const skin = (loadSkinPack(patchworkPack().manifest, patchworkPack().files) as { ok: true; skin: LoadedSkin }).skin;
+  const skin = (loadSkinPack("patchwork", patchworkPack().manifest, patchworkPack().files) as { ok: true; skin: LoadedSkin }).skin;
   const rig = new KinematicModel().rig;
 
-  it("missing parts fall back; face variants and authored left only for the base; decorations keep order", () => {
+  it("missing parts fall back; expression and condition lookup is the core's; decorations keep their layer", () => {
     const happy = skinArt(skin, "happy", rig);
     expect(happy.leftHand).toBe(FACE_ART.happy.leftHand);
     expect(happy.head.texture!.path).toBe("head/happy.png");
-    expect(happy.head.textureLeft).toBeUndefined();
-    expect(happy.head.details).toHaveLength(0); // the skin draws its own face
-    const normal = skinArt(skin, "normal", rig);
+    expect(happy.head.textureLeft).toBeUndefined(); // the expression has no authored left art
+    expect(happy.head.details).toHaveLength(0); // the skin has expressions: it draws its own face
+    const normal = skinArt(skin, "normal", rig); // no "normal" expression: base, with its authored left
     expect(normal.head.texture!.path).toBe("head/normal.png");
     expect(normal.head.textureLeft!.path).toBe("head/normal-left.png");
+    expect(skinArt(skin, "happy", rig, skinCondition("incapacitated")).head.texture!.path).toBe("head/hurt.png"); // condition wins
+    expect(skinCondition("stand")).toBeUndefined();
     expect(normal.tail.details[0]).toMatchObject({ name: "deco-bow", order: -1 });
-    expect(skinArt(skin, "normal", rig)).toBe(normal); // cached per (skin, face)
+    expect(skinArt(skin, "normal", rig)).toBe(normal); // cached per (skin, face, condition)
   });
 
-  it("pivot: the given UV sits on the part centre", () => {
-    const part = { ...skin.parts.head!, size: [0.2, 0.3] as [number, number], pivot: [0.25, 0.75] as [number, number] };
-    const b = textureBox(part, 1, 1);
-    // UV (0.25, 0.75) is 0.25·w right and 0.25·h down of the box centre's... i.e. box centre is +0.25w, +0.25h (up) from the pivot
-    expect(b.cx).toBeCloseTo(0.05, 9);
-    expect(b.cy).toBeCloseTo(0.075, 9);
+  it("a head without expressions keeps the procedural face on top", () => {
+    const m = JSON.parse(patchworkPack().manifest);
+    delete m.parts.head.expressions;
+    delete m.parts.head.conditions;
+    const r = loadSkinPack("plain", JSON.stringify(m), patchworkPack().files);
+    if (!r.ok) throw new Error(r.errors.join());
+    expect(skinArt(r.skin, "happy", rig).head.details).toEqual(FACE_ART.happy.head.details);
+  });
+
+  it("pivot: the UV pivot sits on the attachment; an authored left image's pivot is not mirrored (as core mapTexture)", () => {
+    const im = { texture: "x.png", width: 0.2, height: 0.3, pivotX: 0.25, pivotY: 0.75 };
+    expect(imageBox(im)).toEqual({ cx: 0.05, cy: 0.075, w: 0.2, h: 0.3 });
+    // left-authored: in the mirrored frame the X offset flips sign, so on screen it lands where mapTexture puts it
+    expect(imageBox(im, true, 0.1, 0)).toEqual({ cx: 0.05, cy: 0.075, w: 0.2, h: 0.3 });
+  });
+  it("placement equals the core mapTexture projection for both facings, any angle, pivot and attachment (incl. authored left)", () => {
+    const right = { texture: "r.png", width: 0.2, height: 0.12, pivotX: 0.2, pivotY: 0.7 };
+    const left = { texture: "l.png", width: 0.18, height: 0.1, pivotX: 0.65, pivotY: 0.3 };
+    for (const appearance of [{ right }, { right, left }])
+      for (const facing of ["right", "left"] as const)
+        for (const theta of [0, 0.4, -1.2, 2.5])
+          for (const [ax, ay] of [[0, 0], [0.08, -0.05]]) {
+            const core = mapTexture(appearance, facing, 0, 0, theta, {} as TextureTransform, ax, ay);
+            const authored = facing === "left" && appearance.left !== undefined;
+            const box = imageBox(authored ? appearance.left! : appearance.right, authored, ax, ay);
+            // The presented item: y-up counter-clockwise radians → screen clockwise degrees, mirrored when facing left.
+            const item = { id: "head", cx: 0, cy: 0, w: 1, h: 1, rotationDeg: (-core.angle * 180) / Math.PI, mirror: facing === "left", pivotX: 0, pivotY: 0, layer: 0, far: false } as DrawItem;
+            const [x, y] = screenPointOf(item, box.cx, box.cy, 1);
+            expect(x).toBeCloseTo(core.x, 12);
+            expect(-y).toBeCloseTo(core.y, 12);
+            expect([box.w, box.h]).toEqual([core.width, core.height]);
+            expect(facing === "left" && !authored).toBe(core.mirror);
+          }
+  });
+
+  it("frame: a decoration with authored left art uses it unflipped, at its own box, only when facing left", () => {
+    const t = (id: string) => ({ id, width: 1, height: 1, argb: new Uint32Array([0xff000000]) });
+    const art = { tail: { color: 0xff112233, details: [{ name: "deco-x", x: 0.1, y: 0, w: 0.2, h: 0.1, color: 0, texture: t("R"), order: 1, left: { texture: t("L"), x: -0.05, y: 0.02, w: 0.3, h: 0.15 } }] } };
+    const item = (mirror: boolean) => ({ id: "tail", cx: 50, cy: 50, w: 10, h: 10, rotationDeg: 0, mirror, pivotX: 0, pivotY: 0, layer: 0, far: false }) as DrawItem;
+    const deco = (mirror: boolean) => articulatedFrame([item(mirror)], { facing: mirror ? "left" : "right", pxPerUnit: 100 }, art).rects.find((r) => r.key === "tail.deco-x")!;
+    expect(deco(false)).toMatchObject({ cx: 60, cy: 50, w: 20, h: 10, tex: { ref: { id: "R" }, flipX: false } });
+    const l = deco(true);
+    expect(l).toMatchObject({ w: 30, h: 15, tex: { ref: { id: "L" }, flipX: false } });
+    expect([l.cx, l.cy]).toEqual(screenPointOf(item(true), -0.05, 0.02, 100));
   });
 
   it("a right-authored texture is mirrored when facing left (flipX), and an authored left one is used as is", () => {
@@ -264,6 +323,5 @@ describe("skinned articulated pet (fake host)", () => {
     expect(reg.get("patchwork")).not.toBeNull();
     expect(reg.get("default")).toBeNull();
     expect(errs).toEqual([]);
-    expect(SKIN_FORMAT).toBe("casualties-discord.skin");
   });
 });

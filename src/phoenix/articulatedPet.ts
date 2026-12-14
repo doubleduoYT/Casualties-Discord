@@ -22,7 +22,7 @@ import { presentPose, type DrawItem, type Facing } from "../client/render/limbPr
 import { articulatedFrame } from "../client/render/limbArt";
 import { PartRasterCache } from "../client/render/partRaster";
 import type { LoadedSkin } from "../client/skins/manifest";
-import { skinArt } from "../client/skins/skinArt";
+import { skinArt, skinCondition } from "../client/skins/skinArt";
 import { ArticulatedPoseLibrary, articulatedPoseFor, FACE_ART, type ArticulatedPose } from "../client/render/articulatedPoses";
 import { articulatedTree, type NativeRotation } from "./articulatedTree";
 import type { PetPicture, PictureContent, PictureContext } from "./staticPet";
@@ -132,7 +132,7 @@ export class ArticulatedPicture implements PetPicture {
     const px = size * ARTICULATED_SCALE;
     this.items = presentPose(this.poses.model.rig, this.poses.get(s.pose, s.face), { facing: this.facing, pxPerUnit: px, originX: size / 2, originY: size }, this.items);
     const skin = this.o.skin?.() ?? null;
-    const art = skin ? skinArt(skin, s.face, this.poses.model.rig) : FACE_ART[s.face];
+    const art = skin ? skinArt(skin, s.face, this.poses.model.rig, skinCondition(s.pose)) : FACE_ART[s.face];
     const frame = articulatedFrame(this.items, { facing: this.facing, pxPerUnit: px, floorY: size, ground: "align" }, art);
     this.stats.renders++;
     return {
