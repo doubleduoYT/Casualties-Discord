@@ -26,6 +26,9 @@ export interface PngHeader {
   bitDepth: number;
   colorType: number;
   interlace: number;
+  /** IHDR compression and filter methods; PNG defines only 0. */
+  compression: number;
+  filter: number;
 }
 
 export interface DecodedImage {
@@ -50,7 +53,7 @@ export function readPngHeader(bytes: Uint8Array): PngHeader {
   if (!isPng(bytes)) throw new SkinImageError("not a PNG file");
   if (bytes.length < 33) throw new SkinImageError("truncated PNG");
   if (u32(bytes, 8) !== 13 || String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]) !== "IHDR") throw new SkinImageError("missing IHDR");
-  return { width: u32(bytes, 16), height: u32(bytes, 20), bitDepth: bytes[24], colorType: bytes[25], interlace: bytes[28] };
+  return { width: u32(bytes, 16), height: u32(bytes, 20), bitDepth: bytes[24], colorType: bytes[25], compression: bytes[26], filter: bytes[27], interlace: bytes[28] };
 }
 
 const CHANNELS: Readonly<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
@@ -61,6 +64,7 @@ export function checkSupported(h: PngHeader, maxSide: number): void {
   if (h.bitDepth !== 8) throw new SkinImageError("only 8-bit PNG is supported");
   if (!(h.colorType in CHANNELS)) throw new SkinImageError("unsupported PNG colour type");
   if (h.interlace !== 0) throw new SkinImageError("interlaced PNG is not supported");
+  if (h.compression !== 0 || h.filter !== 0) throw new SkinImageError("unknown PNG compression or filter method");
 }
 
 /** Full decode. `maxSide` bounds width and height. */

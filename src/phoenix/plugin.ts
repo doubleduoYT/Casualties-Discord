@@ -197,10 +197,13 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider, option
             idPrefix,
             strollEnabled: () => !!settings.wander && !settings.reducedMotion && !settings.batterySaver,
             // No verified way to measure the window from mounted nodes yet, so
-            // autonomous walking stays off and placement uses a safe width.
+            // autonomous walking stays off and placement is clamped into an
+            // ESTIMATED width (ASSUMED_MIN_WIDTH): a narrower window (split
+            // screen, freeform) is not detected and could still clip the pet.
             viewportWidth: () => null,
             rotation: () => (settings.limbRotation === "native" ? "centre-cw-degrees" : "raster"),
             skin: () => skins.get(settings.skin),
+            onSkinRejected: (id, where) => px.log.warn(`skin "${id}" artwork leaves the pet box (${where}); keeping the default look`),
           })
         : undefined;
       staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main"), picture }, staticConfig());
