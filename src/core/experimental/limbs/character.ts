@@ -10,6 +10,7 @@ export interface PresentationPolicy {
   reducedMotion?: boolean;
   batterySaving?: boolean;
 }
+export type CharacterFacing = "left" | "right";
 export type CharacterPublication = InteractionTransition | "pose" | null;
 
 /** Owns cosmetic time only. Callers own survival outcomes, host input and drawing. */
@@ -28,6 +29,7 @@ export class ArticulatedCharacter {
   private interval = 0;
   private sampleAge = 0;
   private originX: number;
+  private direction: CharacterFacing = "right";
 
   constructor(private readonly model: KinematicModel, options: PhysicsOptions = {}, policy: PresentationPolicy = { mode: "discrete" }) {
     this.animator = new SkeletalAnimator(model);
@@ -44,6 +46,7 @@ export class ArticulatedCharacter {
 
   get mode() { return this.interaction.mode; }
   get settlement() { return this.interaction.settlement; }
+  get facing(): CharacterFacing { return this.direction; }
   get clip() { return this.animator.current; }
   get needsTime() {
     return this.interaction.needsStep || (this.mode === "posed"
@@ -97,6 +100,25 @@ export class ArticulatedCharacter {
     if (this.mode !== "posed" || this.interaction.grabbed || !this.animator.react(action)) return false;
     this.pending = true;
     this.blockedClip = null;
+    return true;
+  }
+
+  setHeadTarget(angle: number): boolean {
+    if (!this.animator.setHeadTarget(angle)) return false;
+    if (this.blockedClip === null) this.pending = true;
+    return true;
+  }
+
+  /** Publish facing as metadata. Model-space physics and joint IDs never mirror in core. */
+  setFacing(facing: CharacterFacing): boolean {
+    if (facing !== "left" && facing !== "right") return false;
+    if (facing === this.direction || this.mode !== "posed" || this.interaction.grabbed) return false;
+    this.direction = facing;
+    if (this.animator.current === "stand" || this.animator.current === "walk" || this.animator.current === "exhausted") {
+      this.animator.react("turn");
+    }
+    this.blockedClip = null;
+    this.pending = true;
     return true;
   }
 

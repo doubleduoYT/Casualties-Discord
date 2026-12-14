@@ -1,12 +1,12 @@
 import { PART_IDS, POSES, POSE_STRIDE, type KinematicModel, type PartId } from "./index";
 
-export type CharacterStance = "stand" | "sit" | "rest" | "sleep" | "walk" | "incapacitated";
-export type CharacterAction = "eat" | "drink" | "pet";
+export type CharacterStance = "stand" | "sit" | "rest" | "sleep" | "walk" | "exhausted" | "incapacitated";
+export type CharacterAction = "eat" | "drink" | "pet" | "pain" | "turn";
 export type CharacterClip = CharacterStance | CharacterAction | "wake" | "rise";
 type Angles = Partial<Record<PartId, number>>;
 const TAU = Math.PI * 2;
-const duration: Record<CharacterAction | "wake" | "rise", number> = { eat: 1.15, drink: 0.95, pet: 0.7, wake: 0.65, rise: 0.9 };
-const heldPhase: Partial<Record<CharacterClip, number>> = { eat: 0.36, drink: 0.35, pet: 0.32, wake: 0.50, rise: 0.56, walk: 0.22 };
+const duration: Record<CharacterAction | "wake" | "rise", number> = { eat: 1.15, drink: 0.95, pet: 0.7, pain: 0.45, turn: 0.35, wake: 0.65, rise: 0.9 };
+const heldPhase: Partial<Record<CharacterClip, number>> = { eat: 0.36, drink: 0.35, pet: 0.32, pain: 0.13, turn: 0.16, wake: 0.50, rise: 0.56, walk: 0.22 };
 
 function smooth(x: number): number {
   const t = Math.max(0, Math.min(1, x));
@@ -22,6 +22,9 @@ export class SkeletalAnimator {
   private blend = 0;
   private fromAngle = 0;
   private usingHeldPose = false;
+  private lookTarget = 0;
+  private lookFrom = 0;
+  private lookMicros = 180_000;
   private readonly angles: Angles = {};
   private readonly from: Angles = {};
   private readonly root = { x: 0, y: 0, angle: 0 };
@@ -40,6 +43,21 @@ export class SkeletalAnimator {
   }
   get needsTime(): boolean { return this.blend > 0 || this.clip in duration || (!this.usingHeldPose && this.clip !== "incapacitated"); }
 
+  setHeadTarget(angle: number): boolean {
+    if (!Number.isFinite(angle)) return false;
+    const target = Math.max(-0.32, Math.min(0.32, angle));
+    if (target === this.lookTarget) return false;
+    this.lookFrom = this.lookAngle();
+    this.lookTarget = target;
+    this.lookMicros = 0;
+    return true;
+  }
+
+  private lookAngle(): number {
+    return this.usingHeldPose ? this.lookTarget
+      : this.lookFrom + (this.lookTarget - this.lookFrom) * smooth(this.lookMicros / 180_000);
+  }
+
   setStance(stance: CharacterStance): boolean {
     if (stance === this.stance) return false;
     const old = this.stance;
@@ -50,7 +68,9 @@ export class SkeletalAnimator {
   }
 
   react(action: CharacterAction): boolean {
-    if (this.stance === "sleep" || this.stance === "incapacitated" || this.clip in duration) return false;
+    if (this.stance === "sleep" || this.stance === "incapacitated" || this.clip === "wake" || this.clip === "rise") return false;
+    // Pain can interrupt a lower-priority reaction. Authoritative stance changes still win.
+    if (this.transient && (action !== "pain" || this.clip === "pain")) return false;
     this.enter(action);
     return true;
   }
@@ -65,6 +85,7 @@ export class SkeletalAnimator {
     if (!Number.isFinite(seconds) || seconds <= 0 || !this.needsTime) return false;
     const dt = Math.round(Math.min(seconds, 1) * 1_000_000);
     this.micros += dt;
+    this.lookMicros = Math.min(180_000, this.lookMicros + dt);
     this.elapsed = this.micros / 1_000_000;
     this.blend = Math.max(0, this.blend - dt);
     const clip = this.clip;
@@ -120,6 +141,22 @@ export class SkeletalAnimator {
         a.head = 0.07 * Math.sin(TAU * (t % 5) / 5); a.upperTorso = 0.022 * breathe; a.tail = 0.07 * breathe;
         break;
       case "sit": a.upperTorso = 0.12 + 0.02 * breathe; a.head = -0.16; a.leftThigh = a.rightThigh = 0.89; a.leftShin = a.rightShin = -1.12; break;
+      case "exhausted":
+        a.upperTorso = -0.24; a.head = -0.20 + 0.025 * breathe; a.tail = -0.27;
+        a.leftThigh = a.rightThigh = 0.18; a.leftShin = a.rightShin = -0.29;
+        break;
+      case "pain": {
+        const flinch = Math.sin(Math.PI * Math.min(1, t / duration.pain));
+        a.head = -0.33 * flinch; a.upperTorso = 0.18 * flinch;
+        a.leftUpperArm = a.rightUpperArm = 0.32 * flinch;
+        a.leftForearm = a.rightForearm = 0.78 * flinch;
+        break;
+      }
+      case "turn": {
+        const twist = Math.sin(Math.PI * Math.min(1, t / duration.turn));
+        a.head = 0.15 * twist; a.upperTorso = -0.16 * twist; a.tail = -0.26 * twist;
+        break;
+      }
       case "rest": a.head = 0.17 + 0.03 * breathe; break;
       case "sleep": a.upperTorso = 0.20 + 0.018 * breathe; break;
       case "incapacitated":
@@ -165,6 +202,7 @@ export class SkeletalAnimator {
         break;
       }
     }
+    if (!this.transient && clip !== "sleep" && clip !== "incapacitated") a.head = a.head! + this.lookAngle();
     if (this.blend > 0) {
       const weight = smooth(1 - this.blend / 180_000);
       rootAngle = this.fromAngle + (rootAngle - this.fromAngle) * weight;
