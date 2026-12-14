@@ -105,5 +105,9 @@
   "settings.placement": "펫 위치",
   "settings.placement.desc": "정지된 펫이 놓일 위치예요. 아래에서 안 보이면 위로 바꿔 보세요.",
   "settings.placement.bottom": "아래",
-  "settings.placement.top": "위"
+  "settings.placement.top": "위",
+  "settings.articulatedDiag": "관절 포즈 테스트 (18초)",
+  "settings.articulatedDiag.desc": "펫이 아닌 테스트용이에요: 왼쪽 위에 16부위 임시 몸체를 세 자세(서기, 쉬기, 자기)로 오른쪽, 왼쪽 방향 순서대로 3초씩 보여 줘요. 보인 모습을 알려 주세요.",
+  "diag.articulated.running": "포즈 테스트 (18초), 왼쪽 위: 서기, 쉬기, 자기를 오른쪽 방향, 그다음 왼쪽 방향으로. 팔다리가 이어져 있나요? 회색 선 위에 있나요? 주황 표시 쪽을 보고 있나요? 그림이 바뀔 때 깜빡이나요?",
+  "diag.articulated.result": "포즈 테스트 끝: {summary}"
 }
