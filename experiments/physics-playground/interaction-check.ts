@@ -71,7 +71,13 @@ try {
   for (let i=0; actor.needsTime && i<725; i++) event = actor.advance(1/60) ?? event;
   verify(event === "settled" || event === "timed-out", "ragdoll failed to terminate");
   verify(actor.recover(event === "timed-out"), "recovery was rejected");
-  for (let i=0; actor.needsTime && i<50; i++) event = actor.advance(1/60) ?? event;
+  for (let i = 0; actor.needsTime && i < 50; i++) {
+    const next = actor.advance(1/60);
+    if (next === "recovered" || next === "numerical-reset") {
+      event = next;
+      break;
+    }
+  }
   verify(event === "recovered", "recovery was not published");
   paint();
   result.dataset.status = "passed";
