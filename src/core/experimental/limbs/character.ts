@@ -1,4 +1,4 @@
-import { SkeletalAnimator, type CharacterAction, type CharacterStance } from "./animation";
+import { SkeletalAnimator, type CharacterAction, type CharacterClip, type CharacterStance } from "./animation";
 import { CosmeticInteraction, type InteractionTransition } from "./interaction";
 import { POSE_STRIDE, type KinematicModel } from "./index";
 import type { PhysicsOptions, RootVelocity } from "./physics";
@@ -17,6 +17,8 @@ export class ArticulatedCharacter {
   private readonly animator: SkeletalAnimator;
   private interaction: CosmeticInteraction;
   private readonly sample: Float32Array;
+  private readonly standingFallback: Float32Array;
+  private blockedClip: CharacterClip | null = null;
   private readonly floorY: number;
   private bounds?: readonly [number, number];
   private readonly timeoutSteps?: number;
@@ -33,6 +35,7 @@ export class ArticulatedCharacter {
     this.sample = new Float32Array(model.rig.parts.length * POSE_STRIDE);
     this.interaction.readPose(this.sample);
     this.originX = this.sample[0];
+    this.standingFallback = this.sample.slice();
     this.floorY = options.floorY ?? 0;
     this.timeoutSteps = options.settleTimeoutSteps;
     this.bounds = options.boundsX && [options.boundsX[0], options.boundsX[1]];
@@ -44,7 +47,11 @@ export class ArticulatedCharacter {
   get clip() { return this.animator.current; }
   get needsTime() {
     return this.interaction.needsStep || (this.mode === "posed"
-      && (this.interaction.grabbed ? this.continuous && this.pending : this.pending || this.animator.needsTime));
+      && (this.interaction.grabbed ? this.continuous && this.pending : this.pending || this.animationNeedsTime));
+  }
+  get usingViewportFallback(): boolean { return this.blockedClip !== null; }
+  private get animationNeedsTime(): boolean {
+    return (this.blockedClip === null || this.animator.transient) && this.animator.needsTime;
   }
   readPose(out: Float32Array): Float32Array { return this.interaction.readPose(out); }
 
@@ -56,7 +63,9 @@ export class ArticulatedCharacter {
     });
     this.interaction = next;
     this.bounds = boundsX && [boundsX[0], boundsX[1]];
-    next.readPose(this.sample);
+    next.readPose(this.standingFallback);
+    this.sample.set(this.standingFallback);
+    this.blockedClip = null;
     this.originX = this.sample[0];
     this.interval = this.sampleAge = 0;
     this.pending = true;
@@ -69,6 +78,7 @@ export class ArticulatedCharacter {
     this.continuous = policy.mode === "continuous" && !policy.reducedMotion;
     this.period = 1 / (policy.batterySaving ? Math.min(15, hz) : hz);
     this.animator.setHeldPose(!this.continuous);
+    this.blockedClip = null;
     this.interval = 0;
     this.sampleAge = 0;
     this.pending = true;
@@ -76,13 +86,17 @@ export class ArticulatedCharacter {
 
   setStance(stance: CharacterStance): boolean {
     const changed = this.animator.setStance(stance);
-    this.pending ||= changed;
+    if (changed) {
+      this.pending = true;
+      this.blockedClip = null;
+    }
     return changed;
   }
 
   react(action: CharacterAction): boolean {
     if (this.mode !== "posed" || this.interaction.grabbed || !this.animator.react(action)) return false;
     this.pending = true;
+    this.blockedClip = null;
     return true;
   }
 
@@ -111,6 +125,9 @@ export class ArticulatedCharacter {
         if (event === "recovered" || event === "numerical-reset") {
           this.interaction.readPose(this.sample);
           this.originX = this.sample[0];
+          this.standingFallback.set(this.sample);
+          this.blockedClip = null;
+          this.pending = this.animator.reconcileAfterPhysics();
         }
         return event;
       }
@@ -129,10 +146,16 @@ export class ArticulatedCharacter {
       this.pending = false;
       return "pose";
     }
-    if (!this.pending && !this.animator.needsTime) return null;
+    if (!this.pending && !this.animationNeedsTime) return null;
+    const previousClip = this.animator.current;
     this.interval += dt;
     this.sampleAge += dt;
     const changed = this.animator.advance(dt);
+    if (this.blockedClip && previousClip === this.animator.current) return null;
+    if (this.blockedClip) {
+      this.blockedClip = null;
+      this.pending = true;
+    }
     if (changed && !this.animator.needsTime) this.pending = true;
     if (!this.pending && (!changed || (this.continuous && this.interval < this.period))) return null;
     this.animator.sample(this.sample, this.originX, this.floorY);
@@ -142,7 +165,11 @@ export class ArticulatedCharacter {
     this.pending = false;
     this.sampleAge = 0;
     const timed = this.continuous && sampleTime >= 0.001 && sampleTime <= 1;
-    if (!this.interaction.setPose(this.sample, timed ? sampleTime : undefined)) return null;
+    if (!this.interaction.setPose(this.sample, timed ? sampleTime : undefined)) {
+      this.blockedClip = this.animator.current;
+      // This pose was captured from the same solver and viewport.
+      if (!this.interaction.setPose(this.standingFallback)) throw new Error("Invalid internal standing fallback");
+    }
     return "pose";
   }
 

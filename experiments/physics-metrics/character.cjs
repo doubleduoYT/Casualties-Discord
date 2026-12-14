@@ -1,7 +1,7 @@
 const { build } = require("esbuild");
 const { getQuickJS } = require("quickjs-emscripten");
 const { resolve } = require("node:path");
-const { arch, platform } = require("node:os");
+const { arch, platform, cpus } = require("node:os");
 
 async function main() {
   const { outputFiles } = await build({
@@ -12,6 +12,7 @@ async function main() {
         import { SkeletalAnimator } from "./src/core/experimental/limbs/animation";
         import { ArticulatedCharacter } from "./src/core/experimental/limbs/character";
         import { presentPose } from "./src/client/render/limbPresentation";
+        import { articulatedTree } from "./src/phoenix/articulatedTree";
         import { articulatedFrame } from "./src/client/render/limbArt";
         const rig = new KinematicModel();
         const animator = new SkeletalAnimator(rig);
@@ -27,23 +28,31 @@ async function main() {
           actor.advance(0);
           let steps = 0;
           for (let i=0;i<8;i++) {
-            actor.beginGrab(i);
-            actor.moveGrab(i % 2 ? 1 : -1, 0.8, i + 0.1);
-            actor.releaseGrab(i + 0.11);
+            if (!actor.beginGrab(i) || !actor.moveGrab(i % 2 ? 1 : -1, 0.8, i + 0.1)
+              || !actor.releaseGrab(i + 0.11)) throw Error("grab or release rejected");
             let event;
-            while(actor.needsTime) {
+            for (let tick=0;actor.needsTime;tick++) {
+              if (tick >= 800) throw Error("ragdoll exceeded tick budget");
               event = actor.advance(1/60);
               actor.readPose(pose);
               steps++;
             }
             if(event !== "settled" && event !== "timed-out") throw Error("unexpected ragdoll outcome");
-            actor.recover(event === "timed-out");
-            while(actor.needsTime) { event=actor.advance(1/60); steps++; }
+            if (!actor.recover(event === "timed-out")) throw Error("recovery refused");
+            for (let tick=0;actor.needsTime;tick++) {
+              if (tick >= 80) throw Error("recovery exceeded tick budget");
+              event=actor.advance(1/60); steps++;
+            }
             if(event !== "recovered") throw Error("unexpected recovery outcome");
           }
           return steps;
         }
         globalThis.runSample = name => {
+          if (name === "projection" || name === "transforms" || name === "tree") {
+            animator.sample(pose);
+            presentPose(rig.rig, pose, camera, items);
+          }
+          const staticFrame = name === "tree" ? articulatedFrame(items, body) : null;
           const start = Date.now();
           let count = 0;
           if (name === "idle") {
@@ -54,6 +63,9 @@ async function main() {
             for (;count<2000;count++) presentPose(rig.rig,pose,camera,items);
           } else if (name === "transforms") {
             for (;count<1000;count++) articulatedFrame(items,body);
+          } else if (name === "tree") {
+            const options = { idPrefix:"bench-", rotation:"centre-cw-degrees" };
+            for (;count<1000;count++) articulatedTree(staticFrame, options);
           } else {
             count = launchBatch(name === "boundedThrows" ? [-2.5,2.5] : undefined);
           }
@@ -71,16 +83,19 @@ async function main() {
   try {
     evalCode(outputFiles[0].text);
     const cases = {};
-    for (const name of ["idle","skeleton","projection","transforms","boundedThrows","unboundedThrows"]) {
+    for (const name of ["idle","skeleton","projection","transforms","tree","boundedThrows","unboundedThrows"]) {
       const run = () => evalCode(`runSample(${JSON.stringify(name)})`);
       run();
       const before = dump(vm.runtime.computeMemoryUsage());
-      const trials = Array.from({ length: 5 }, run);
+      const trials = Array.from({ length: 5 }, () => {
+        const result = run();
+        return { ...result, microsecondsPerCall: result.ms * 1000 / result.count };
+      });
       const after = dump(vm.runtime.computeMemoryUsage());
       cases[name] = { trials, memoryBefore: before.memory_used_size, memoryAfter: after.memory_used_size,
         objectsBefore: before.obj_count, objectsAfter: after.obj_count };
     }
-    console.log(JSON.stringify({ platform: platform(), arch: arch(), cases }, null, 2));
+    console.log(JSON.stringify({ platform: platform(), arch: arch(), cpu: cpus()[0]?.model, node: process.version, quickjs: require("../../node_modules/quickjs-emscripten/package.json").version, cases }, null, 2));
   } finally { vm.dispose(); }
 }
 

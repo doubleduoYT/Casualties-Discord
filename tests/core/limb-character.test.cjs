@@ -123,3 +123,75 @@ test("a finishing incapacitation blend publishes the final hold even below a pre
   assert.deepEqual(actor.readPose(new Float32Array(48)), held.sample(new Float32Array(48)));
   assert.equal(actor.needsTime, false);
 });
+
+test("ragdoll handback publishes exactly once and then reconciles the latest held stance", () => {
+  const model = new api.KinematicModel();
+  for (const target of ["sleep", "rest", "incapacitated"]) {
+    const actor = new api.ArticulatedCharacter(model, { settleTimeoutSteps: 1 });
+    actor.setStance("rest");
+    actor.advance(0);
+    actor.launch({x:0,y:2,angle:0});
+    actor.setStance(target);
+    assert.equal(actor.advance(0.017), "timed-out");
+    actor.recover(true);
+    const publications = [];
+    for (let i = 0; i < 60 && actor.needsTime; i++) {
+      const event = actor.advance(0.017);
+      if (event) publications.push(event);
+    }
+    assert.deepEqual(publications, ["recovered", "pose"]);
+    const expected = new api.SkeletalAnimator(model);
+    expected.setHeldPose(true);
+    expected.setStance(target);
+    const actual = actor.readPose(new Float32Array(48));
+    assert.deepEqual(actual, expected.sample(new Float32Array(48), actual[0]));
+    assert.equal(actor.advance(1), null);
+  }
+});
+
+test("narrow viewports publish a grounded fallback once and resume when geometry fits", () => {
+  const model = new api.KinematicModel();
+  const actor = new api.ArticulatedCharacter(model, {boundsX:[-0.3,0.3]});
+  actor.advance(0);
+  const stand = actor.readPose(new Float32Array(48));
+  actor.setStance("sleep");
+  assert.equal(actor.advance(0), "pose");
+  assert.equal(actor.usingViewportFallback, true);
+  assert.ok(actor.readPose(new Float32Array(48)).every((v, i) => Math.abs(v - stand[i]) < 1e-6));
+  assert.equal(actor.advance(1), null);
+  assert.equal(actor.setViewportBounds([-2,2]), true);
+  assert.equal(actor.advance(0), "pose");
+  assert.equal(actor.usingViewportFallback, false);
+  assert.notDeepEqual(actor.readPose(new Float32Array(48)), stand);
+});
+
+test("incapacitation has its own recovery clip and a different silhouette from sleep", () => {
+  const model = new api.KinematicModel();
+  const actor = new api.ArticulatedCharacter(model);
+  const sample = () => actor.readPose(new Float32Array(48));
+  actor.setStance("sleep"); actor.advance(0);
+  const sleep = sample();
+  actor.setStance("incapacitated"); actor.advance(0);
+  assert.notDeepEqual(sample(), sleep);
+  actor.setStance("stand");
+  assert.equal(actor.clip, "rise");
+  assert.equal(actor.advance(0), "pose");
+  assert.equal(actor.advance(0.9), "pose");
+  assert.equal(actor.clip, "stand");
+  assert.equal(actor.advance(1), null);
+});
+
+test("a wall-triggered numerical reset is emitted once before stance reconciliation", () => {
+  const actor = new api.ArticulatedCharacter(new api.KinematicModel(), { boundsX: [-0.22, 0.22] });
+  actor.advance(0);
+  actor.launch({x:0,y:2,angle:18});
+  actor.setStance("sleep");
+  const events = [];
+  for (let i = 0; actor.needsTime && i < 725; i++) {
+    const event = actor.advance(0.017);
+    if (event) events.push(event);
+  }
+  assert.deepEqual(events, ["numerical-reset", "pose"]);
+  assert.equal(actor.usingViewportFallback, true);
+  assert.equal(actor.advance(0.1), null);
+});

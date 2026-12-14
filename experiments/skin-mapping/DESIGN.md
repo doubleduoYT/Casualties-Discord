@@ -1,0 +1,11 @@
+# Semantic texture mapping proposal
+
+Codex design for architecture and renderer review. This introduces no assets and makes no import/compatibility claims.
+
+A skin supplies appearances for the stable anatomical part IDs in the 16-part rig. A missing appearance inherits the original placeholder. All dimensions, anchors, joint limits and ordering come from the active rig and existing presentation adapter. Skin metadata never alters simulation geometry. Only artwork may extend outside a part's collider; bound visual overhang in the importer so viewport layout can reserve space for it.
+
+A normalized body-local map for each appearance contains a texture reference, local size and two-dimensional texture pivot. Use rig +X/right and +Y/up; image UV maps downward. Resolve semantic variants (base, expression/tint and optional authored opposite-facing view) with stable fallback to base. Express decorations as child visuals of the semantic segment with bounded offsets, stable keys and a local draw order. Neck, wrists, ankles and other joints keep their logical anchor definitions across all skins. Alternate facing mirrors both center transforms and local texture placement once. Authored opposite-facing art supplies an already mirrored image orientation and uses the same model-space pivot contract.
+
+Validate the entire manifest before changing appearance. Reject duplicate and unknown IDs, missing referenced files, non-finite pivots, unexpected file types and images outside the project's eventual byte/pixel budget. Resolve textures inside the authorized pack only. Use packaged, owner-authorized placeholders for testing. Mock tests should compare pivot placement and facing on both sides, keep decorations attached through joint rotation, verify deterministic layer order and fallback, and prove invalid manifests leave the current appearance unchanged.
+
+Claude owns native node materialization. The mock can test appearance selection and pivots without Phoenix. An in-place mounted-subtree update would need host support for texture changes; the current transform-only design does not establish that. Until then, re-create at controlled appearance changes after approval. Actual C:U asset support remains subject to permission and a separate import-format review. No injury or save-model changes are proposed.

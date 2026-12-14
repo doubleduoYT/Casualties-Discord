@@ -2,11 +2,11 @@ import { PART_IDS, POSES, POSE_STRIDE, type KinematicModel, type PartId } from "
 
 export type CharacterStance = "stand" | "sit" | "rest" | "sleep" | "walk" | "incapacitated";
 export type CharacterAction = "eat" | "drink" | "pet";
-export type CharacterClip = CharacterStance | CharacterAction | "wake";
+export type CharacterClip = CharacterStance | CharacterAction | "wake" | "rise";
 type Angles = Partial<Record<PartId, number>>;
 const TAU = Math.PI * 2;
-const duration: Record<CharacterAction | "wake", number> = { eat: 1.15, drink: 0.95, pet: 0.7, wake: 0.65 };
-const heldPhase: Partial<Record<CharacterClip, number>> = { eat: 0.36, drink: 0.35, pet: 0.32, wake: 0.36, walk: 0.22 };
+const duration: Record<CharacterAction | "wake" | "rise", number> = { eat: 1.15, drink: 0.95, pet: 0.7, wake: 0.65, rise: 0.9 };
+const heldPhase: Partial<Record<CharacterClip, number>> = { eat: 0.36, drink: 0.35, pet: 0.32, wake: 0.50, rise: 0.56, walk: 0.22 };
 
 function smooth(x: number): number {
   const t = Math.max(0, Math.min(1, x));
@@ -29,13 +29,23 @@ export class SkeletalAnimator {
   constructor(private readonly model: KinematicModel) {}
 
   get current(): CharacterClip { return this.clip; }
+  get transient(): boolean { return this.clip in duration; }
+
+  /** Physics stood the rig up independently. Reconcile with the latest caller stance. */
+  reconcileAfterPhysics(): boolean {
+    const needsPose = this.stance !== "stand";
+    this.clip = this.stance;
+    this.elapsed = this.micros = this.blend = 0;
+    return needsPose;
+  }
   get needsTime(): boolean { return this.blend > 0 || this.clip in duration || (!this.usingHeldPose && this.clip !== "incapacitated"); }
 
   setStance(stance: CharacterStance): boolean {
     if (stance === this.stance) return false;
     const old = this.stance;
     this.stance = stance;
-    this.enter(old === "sleep" && stance !== "sleep" && stance !== "incapacitated" ? "wake" : stance);
+    const available = stance !== "sleep" && stance !== "incapacitated";
+    this.enter(available && old === "incapacitated" ? "rise" : available && old === "sleep" ? "wake" : stance);
     return true;
   }
 
@@ -100,7 +110,7 @@ export class SkeletalAnimator {
   private evaluate(): void {
     const a = this.angles, clip = this.clip;
     const t = this.usingHeldPose ? heldPhase[clip] ?? 0 : this.elapsed;
-    const preset = POSES[clip === "sleep" || clip === "wake" || clip === "incapacitated" ? "sleep"
+    const preset = POSES[clip === "sleep" || clip === "wake" || clip === "incapacitated" || clip === "rise" ? "sleep"
       : clip === "sit" || clip === "rest" ? "rest" : "stand"];
     for (const id of PART_IDS) a[id] = preset.angles[id] ?? 0;
     let rootAngle = preset.root.angle;
@@ -109,10 +119,20 @@ export class SkeletalAnimator {
       case "stand":
         a.head = 0.07 * Math.sin(TAU * (t % 5) / 5); a.upperTorso = 0.022 * breathe; a.tail = 0.07 * breathe;
         break;
-      case "sit": a.upperTorso = 0.06 + 0.02 * breathe; a.head = -0.11; break;
+      case "sit": a.upperTorso = 0.12 + 0.02 * breathe; a.head = -0.16; a.leftThigh = a.rightThigh = 0.89; a.leftShin = a.rightShin = -1.12; break;
       case "rest": a.head = 0.17 + 0.03 * breathe; break;
       case "sleep": a.upperTorso = 0.20 + 0.018 * breathe; break;
-      case "incapacitated": a.head = -0.28; a.leftForearm = 0.2; a.tail = 0.25; break;
+      case "incapacitated":
+      case "rise": {
+        const strain = clip === "rise" ? 1 - smooth(t / duration.rise) : 1;
+        rootAngle = -1.30;
+        a.upperTorso = -0.17; a.head = -0.42; a.tail = 0.32;
+        a.leftForearm = 0.10; a.rightForearm = 0.47;
+        a.leftThigh = 0.21; a.rightThigh = 0.42; a.leftShin = -0.38; a.rightShin = -0.54;
+        rootAngle *= strain;
+        if (clip === "rise") for (const id of PART_IDS) a[id] = a[id]! * strain;
+        break;
+      }
       case "walk": {
         const stride = Math.sin(TAU * (t % 0.85) / 0.85);
         a.leftThigh = 0.50 * stride; a.rightThigh = -0.50 * stride;
