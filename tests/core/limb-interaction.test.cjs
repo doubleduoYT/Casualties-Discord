@@ -3,7 +3,7 @@ const test = require("node:test");
 const { build } = require("esbuild");
 const { resolve } = require("node:path");
 
-let model, CosmeticInteraction, airborne;
+let model, CosmeticInteraction, CosmeticPhysics, airborne;
 const pose = () => new Float32Array(model.rig.parts.length * 3);
 const read = interaction => interaction.readPose(pose());
 const seed = { x: 1, y: 0, angle: 2 };
@@ -14,6 +14,7 @@ test.before(async () => {
       resolveDir: resolve(__dirname, "../.."),
       contents: `
         export { KinematicModel } from "./src/core/experimental/limbs";
+        export { CosmeticPhysics } from "./src/core/experimental/limbs/physics";
         export { CosmeticInteraction } from "./src/core/experimental/limbs/interaction";
       `,
     },
@@ -22,6 +23,7 @@ test.before(async () => {
   const url = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`;
   const api = await import(url);
   CosmeticInteraction = api.CosmeticInteraction;
+  CosmeticPhysics = api.CosmeticPhysics;
   model = new api.KinematicModel();
   airborne = model.forward({}, { x: 0, y: 1.28, angle: 0.4 });
 });
@@ -204,4 +206,54 @@ test("walls reject invalid spans and can start the standing pose away from zero"
   const interaction = new CosmeticInteraction(model, { boundsX: [2, 4] });
   const [left, right] = horizontalEdges(read(interaction));
   assert.ok(left >= 2 - 1e-5 && right <= 4 + 1e-5);
+});
+
+test("alternating throws reuse one bounded interaction and reject inputs during recovery", t => {
+  const walls = [-2.5, 2.5];
+  const interaction = new CosmeticInteraction(model, { boundsX: walls });
+  const buffer = pose();
+  const check = () => {
+    const [left, right] = horizontalEdges(interaction.readPose(buffer));
+    assert.ok(left >= walls[0] - 1e-5 && right <= walls[1] + 1e-5);
+  };
+  const advance = t.mock.method(CosmeticPhysics.prototype, "advance");
+  let clock = 0;
+  for (const direction of [1, -1, 1, -1]) {
+    const before = advance.mock.callCount();
+    assert.equal(interaction.beginGrab(clock), true);
+    assert.equal(interaction.moveGrab(direction * 16, 0.6, clock + 0.05), true);
+    check();
+    assert.equal(interaction.advance(1), null);
+    assert.equal(advance.mock.callCount(), before);
+    assert.equal(interaction.releaseGrab(clock + 0.05), true);
+    let stop = null;
+    while (interaction.needsStep) {
+      assert.ok(advance.mock.callCount() - before < 725, "ragdoll must terminate");
+      stop = interaction.advance(0.016667) ?? stop;
+      check();
+    }
+    assert.ok(stop === "settled" || stop === "timed-out");
+    const held = advance.mock.callCount();
+    for (let i = 0; i < 100; i++) assert.equal(interaction.advance(0.1), null);
+    assert.equal(advance.mock.callCount(), held);
+
+    assert.equal(interaction.recover(stop === "timed-out"), true);
+    assert.equal(interaction.advance(0.02), null);
+    const recovering = interaction.readPose(buffer).slice();
+    assert.equal(interaction.beginGrab(clock + 1), false);
+    assert.equal(interaction.setPose(airborne), false);
+    assert.equal(interaction.launch(seed), false);
+    assert.equal(interaction.cancelGrab(), false);
+    assert.equal(interaction.recover(true), false);
+    assert.deepEqual(interaction.readPose(buffer), recovering);
+    let handoff = null;
+    while (interaction.needsStep) {
+      assert.ok(advance.mock.callCount() - held < 40, "recovery must terminate");
+      handoff = interaction.advance(0.016667) ?? handoff;
+      check();
+    }
+    assert.equal(handoff, "recovered");
+    assert.equal(interaction.advance(0.05), null);
+    clock += 2;
+  }
 });
