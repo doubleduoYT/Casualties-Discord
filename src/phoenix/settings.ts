@@ -29,6 +29,8 @@ export interface SettingsValues {
   readonly placement: "bottom" | "top";
   /** Articulated renderer: "software" pre-rotates part images (default); "native" uses unverified native rotation. */
   readonly limbRotation: "software" | "native";
+  /** Articulated renderer skin: "default" placeholder or a built-in pack. */
+  readonly skin: "default" | "patchwork";
 }
 
 export interface SettingsHandlers {
@@ -107,6 +109,17 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       ],
       default: h.defaultRenderMode ?? "static",
       onChange: h.onRenderMode,
+    },
+    skin: {
+      type: "select",
+      title: t("settings.skin"),
+      description: t("settings.skin.desc"),
+      options: [
+        { value: "default", label: t("settings.skin.default") },
+        { value: "patchwork", label: t("settings.skin.patchwork") },
+      ],
+      default: "default",
+      onChange: h.onPetChange,
     },
     limbRotation: {
       type: "select",

@@ -257,6 +257,26 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     }
   }, 30_000);
 
+  it("[articulated mode, skin] the original patchwork skin decodes and draws inside QuickJS: textured parts are images, no rotation prop", async () => {
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated", skin: "patchwork" });
+    try {
+      const t0 = Date.now();
+      frames(40);
+      const ms = Date.now() - t0;
+      expect(run("__stats.errors")).toEqual([]);
+      expect(run("__stats.mounts")).toBe(1);
+      const images = run(`__nodesProps().filter(function(p){ return typeof p.uri === "string" && p.uri.indexOf("data:image/png;base64,") === 0; }).length`) as number;
+      expect(images).toBeGreaterThanOrEqual(14);
+      expect(run(`__nodesProps().filter(function(p){ return p.rotation !== undefined; }).length`)).toBe(0);
+      console.log(`[quickjs ${target}] patchwork skin: first picture incl. decode + raster in ${ms} ms over 40 frames (x64 QuickJS, not a device)`);
+      run("__unload()");
+      pump();
+      expect(run("__nodes()")).toBe(0);
+    } finally {
+      vm.dispose();
+    }
+  }, 30_000);
+
   it("menu action goes through the bundled simulation, is saved on unload, and restores in a new VM", async () => {
     const simKey = target === "production" ? "sim.v1" : "preview.sim.v1";
     const otherKey = target === "production" ? "preview.sim.v1" : "sim.v1";

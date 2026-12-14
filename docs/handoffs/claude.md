@@ -507,3 +507,31 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - QuickJS x64 (not device): a picture whose parts aren't cached yet costs ≈ 8 ms (≈ 6 part encodes); a cached one ≈ 0.4 ms.
 - **#45 integrated:** develop and `claude/static-frame-images` are merged in. The legacy fallback (`SpritePicture`) uses frame-sized images and lazy atlases.
 - **Tests:** vitest 247/247, core 46/46, mock-host 16/16, both builds (preview 197013 B, production 199344 B).
+
+### 20. Articulated skins (`claude/articulated-skins`, stacked on #50)
+- **Design source:** #49 (semantic skin architecture). Manifest format `casualties-discord.skin` v1 (`src/client/skins/manifest.ts`):
+  - per-part textures for the 16 rig parts; optional `left` (authored left-facing) texture, `size`, `pivot` (UV of the joint), `faceOverlay` (head only), face `variants`, and up to 4 `decorations` per part (key, texture, offset, size, layer `order` in [-4, 4]);
+  - strict keys and **transactional** validation: any error rejects the whole pack and nothing is applied;
+  - safe relative paths only (`[a-z0-9_-]` segments, `.png`, ≤ 64 chars): no `..`, absolute paths, URLs or backslashes;
+  - limits: manifest 16 K chars, 64 files, 64 KiB per file, 512 KiB total, 128 px per side, 128 K decoded pixels.
+- **PNG reader** (`pngDecode.ts`): own bounded decoder (stored/fixed/dynamic inflate; 8-bit; grey, RGB, palette (+tRNS), grey-alpha, RGBA; non-interlaced). Inflate output is capped at the size the header implies. CRCs are not verified.
+- **Rendering:**
+  - `skinArt()` maps a skin onto the procedural part art; missing parts keep the built-in art.
+  - A face variant replaces the base texture; an authored `left` is used only without a variant; otherwise a right-authored texture is mirrored when facing left.
+  - Decorations with negative order draw below the part, others above.
+  - Textured parts always go through the software raster path (`partRaster.ts`, nearest-texel sampling, alpha < 128 falls through to what lies below). In native rotation mode, a frame with any textured part falls back to raster. **No full-body sprite**: each part stays its own image on its own joint.
+  - Decoding is lazy (on first selection) and cached once per skin; part images use the existing LRU of 96.
+- **Example pack:** the original "Patchwork" pack is built in code (`examplePack.ts`). Hands are deliberately omitted to exercise the fallback.
+- **Settings:**
+  - `skin` select: default / Patchwork. An unknown id or a pack failing validation draws the default and logs a warning.
+  - **No import UI**: there is no verified Sunbird file-picker or file-read API, so importing is not offered. The setting text says so.
+  - No preview screen beyond the live pet.
+- **Tests:**
+  - `tests/client/skins.test.ts` (13): decoder vs our encoder and vs Node zlib dynamic-Huffman RGBA with all filters; rejections (non-PNG, 16-bit, interlaced, oversized, truncated, inflate bomb); safe paths; 15 invalid-manifest cases; bad files and budgets; fallback, variants, left, decoration order, cache; pivot; flipX orientation; transparency fall-through; cache keys; skinned picture on the fake host (images only, no rotation prop, skin switch remounts once); registry.
+  - QuickJS (+2, both bundles): the patchwork skin decodes and draws with ≥ 14 images and no rotation prop. First picture ≈ 42–45 ms including decode on x64 QuickJS (not a device).
+  - Browser visual check (Chromium, not device): all 10 poses in both facings show the textured parts on their joints.
+  - Totals: vitest 262/262 (incl. QuickJS 14), core 46/46, mock-host 16/16. Builds: preview 226628 B, production 228959 B (≈ +29 KB for the decoder and the example pack).
+- **Not done / blocked:**
+  - import of user packs (no verified file API);
+  - an adapter for C:U-compatible skins (needs a separate permission record);
+  - device verification of every item above.

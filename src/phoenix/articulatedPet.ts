@@ -21,6 +21,8 @@
 import { presentPose, type DrawItem, type Facing } from "../client/render/limbPresentation";
 import { articulatedFrame } from "../client/render/limbArt";
 import { PartRasterCache } from "../client/render/partRaster";
+import type { LoadedSkin } from "../client/skins/manifest";
+import { skinArt } from "../client/skins/skinArt";
 import { ArticulatedPoseLibrary, articulatedPoseFor, FACE_ART, type ArticulatedPose } from "../client/render/articulatedPoses";
 import { articulatedTree, type NativeRotation } from "./articulatedTree";
 import type { PetPicture, PictureContent, PictureContext } from "./staticPet";
@@ -53,6 +55,8 @@ export interface ArticulatedPictureOptions {
    * the #27/#42 hypothesis and is opt-in until device evidence confirms it.
    */
   rotation?: () => NativeRotation;
+  /** Selected skin (null = original placeholder art). Textured parts are always software-rotated images. */
+  skin?: () => LoadedSkin | null;
 }
 
 export const STROLL = Object.freeze({
@@ -119,7 +123,7 @@ export class ArticulatedPicture implements PetPicture {
 
   key(ctx: PictureContext): string {
     const s = this.pose(ctx);
-    return ["art", s.pose, s.face, s.opacity, this.facing, Math.round(this.dx(ctx.cfg.size, ctx.cfg.x)), this.rotation()].join("|");
+    return ["art", s.pose, s.face, s.opacity, this.facing, Math.round(this.dx(ctx.cfg.size, ctx.cfg.x)), this.rotation(), this.o.skin?.()?.id ?? "-"].join("|");
   }
 
   render(ctx: PictureContext): PictureContent {
@@ -127,7 +131,9 @@ export class ArticulatedPicture implements PetPicture {
     const s = this.pose(ctx);
     const px = size * ARTICULATED_SCALE;
     this.items = presentPose(this.poses.model.rig, this.poses.get(s.pose, s.face), { facing: this.facing, pxPerUnit: px, originX: size / 2, originY: size }, this.items);
-    const frame = articulatedFrame(this.items, { facing: this.facing, pxPerUnit: px, floorY: size, ground: "align" }, FACE_ART[s.face]);
+    const skin = this.o.skin?.() ?? null;
+    const art = skin ? skinArt(skin, s.face, this.poses.model.rig) : FACE_ART[s.face];
+    const frame = articulatedFrame(this.items, { facing: this.facing, pxPerUnit: px, floorY: size, ground: "align" }, art);
     this.stats.renders++;
     return {
       width: size,

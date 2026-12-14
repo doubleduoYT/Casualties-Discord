@@ -136,7 +136,7 @@ describe("ArticulatedPicture in the StaticPetView lifecycle (fake host)", () => 
     expect(n).toBeGreaterThan(18);
     expect(n).toBeLessThanOrEqual(36);
     expect(s.view.pictureId).toBe("articulated.pet");
-    expect(s.view.currentKey).toMatch(/^art\|stand\|\w+\|1\|right\|0\|raster\|72\|/);
+    expect(s.view.currentKey).toMatch(/^art\|stand\|\w+\|1\|right\|0\|raster\|-\|72\|/);
     expect(s.picture.stats.renders).toBe(1);
   });
 

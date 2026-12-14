@@ -57,7 +57,7 @@ export function articulatedTree(frame: ArticulatedFrame, o: ArticulatedTreeOptio
       let j = i + 1;
       while (j < frame.rects.length && frame.rects[j].part === frame.rects[i].part) j++;
       const group: ArtRect[] = frame.rects.slice(i, j);
-      if (Math.abs(group[0].rotationDeg) > ROT_EPS) {
+      if (Math.abs(group[0].rotationDeg) > ROT_EPS || group.some((r) => r.tex)) {
         const img = o.raster.get(group[0].part, group);
         children.push({
           kind: "image",
@@ -76,6 +76,12 @@ export function articulatedTree(frame: ArticulatedFrame, o: ArticulatedTreeOptio
       i = j;
     }
     return container(frame, o, children);
+  }
+  if (frame.rects.some((r) => r.tex)) {
+    // Skin textures are always drawn as software part images: native image
+    // rotation and mirroring are unverified (#27 rows R/M cover views only).
+    if (!o.raster) throw new RangeError("textured parts need a PartRasterCache");
+    return articulatedTree(frame, { ...o, rotation: "raster" });
   }
   for (const r of frame.rects) {
     const rotated = Math.abs(r.rotationDeg) > ROT_EPS;

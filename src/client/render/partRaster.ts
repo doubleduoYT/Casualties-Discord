@@ -16,7 +16,7 @@
  * pose is mounted (never per frame).
  */
 import { pngDataUri, type IndexedImage } from "../sprites/png";
-import { unionBounds, type ArtRect } from "./limbArt";
+import { shade, unionBounds, type ArtRect, type RectTexture } from "./limbArt";
 
 export interface RasterPart {
   /** Part id. */
@@ -51,20 +51,24 @@ export function rasterizePart(rects: readonly ArtRect[], density = RASTER_DENSIT
   if (W * H > RASTER_MAX_PIXELS) throw new RangeError("Part image too large");
   const palette: number[] = [0x00000000];
   const index = new Map<number, number>();
-  const colorOf: number[] = [];
-  const geo: { cx: number; cy: number; hw: number; hh: number; c: number; s: number }[] = [];
-  for (const r of rects) {
-    let i = index.get(r.color);
-    if (i === undefined) {
+  /** Palette index for an opaque colour; past 255 entries, the nearest existing colour. */
+  const indexOf = (argb: number): number => {
+    let i = index.get(argb);
+    if (i !== undefined) return i;
+    if (palette.length < 256) {
       i = palette.length;
-      palette.push(r.color);
-      index.set(r.color, i);
-    }
-    colorOf.push(i);
+      palette.push(argb);
+    } else i = nearest(palette, argb);
+    index.set(argb, i);
+    return i;
+  };
+  const colorOf: number[] = [];
+  const geo: { cx: number; cy: number; hw: number; hh: number; c: number; s: number; tex?: RectTexture }[] = [];
+  for (const r of rects) {
+    colorOf.push(r.tex ? 0 : indexOf(r.color));
     const t = (r.rotationDeg * Math.PI) / 180;
-    geo.push({ cx: r.cx, cy: r.cy, hw: r.w / 2, hh: r.h / 2, c: Math.cos(t), s: Math.sin(t) });
+    geo.push({ cx: r.cx, cy: r.cy, hw: r.w / 2, hh: r.h / 2, c: Math.cos(t), s: Math.sin(t), tex: r.tex });
   }
-  if (palette.length > 256) throw new RangeError("Too many colours");
   const pixels = new Uint8Array(W * H);
   for (let j = 0; j < H; j++) {
     const py = top + (j + 0.5) / density;
@@ -78,13 +82,40 @@ export function rasterizePart(rects: readonly ArtRect[], density = RASTER_DENSIT
         const lx = dx * g.c + dy * g.s;
         const ly = -dx * g.s + dy * g.c;
         if (lx >= -g.hw && lx <= g.hw && ly >= -g.hh && ly <= g.hh) {
-          pixels[j * W + i] = colorOf[k];
+          const t = g.tex;
+          if (!t) {
+            pixels[j * W + i] = colorOf[k];
+            break;
+          }
+          // Nearest texel. u runs along the part's forward axis, v down the image.
+          let u = (lx + g.hw) / (2 * g.hw);
+          if (t.flipX) u = 1 - u;
+          const v = (ly + g.hh) / (2 * g.hh);
+          const tw = t.ref.width, th = t.ref.height;
+          const texel = t.ref.argb[Math.min(th - 1, Math.floor(v * th)) * tw + Math.min(tw - 1, Math.floor(u * tw))];
+          if (texel >>> 24 < 128) continue; // transparent texel: whatever lies below shows through
+          const opaque = (0xff000000 | (texel & 0xffffff)) >>> 0;
+          pixels[j * W + i] = indexOf(t.shade !== undefined && t.shade !== 1 ? shade(opaque, t.shade) : opaque);
           break;
         }
       }
     }
   }
   return { image: { width: W, height: H, pixels, palette }, left, top, w: W / density, h: H / density };
+}
+
+function nearest(palette: readonly number[], argb: number): number {
+  let best = 1, bestD = Infinity;
+  for (let i = 1; i < palette.length; i++) {
+    const p = palette[i];
+    const dr = ((p >>> 16) & 255) - ((argb >>> 16) & 255), dg = ((p >>> 8) & 255) - ((argb >>> 8) & 255), db = (p & 255) - (argb & 255);
+    const d = dr * dr + dg * dg + db * db;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
 }
 
 /**
@@ -111,7 +142,10 @@ export class PartRasterCache {
     const oy = rects[0].cy;
     const q = (v: number) => Math.round(v * 100);
     let key = `${part}|${this.density}`;
-    for (const r of rects) key += `|${q(r.cx - ox)},${q(r.cy - oy)},${q(r.w)},${q(r.h)},${q(r.rotationDeg)},${r.color}`;
+    for (const r of rects) {
+      key += `|${q(r.cx - ox)},${q(r.cy - oy)},${q(r.w)},${q(r.h)},${q(r.rotationDeg)},${r.color}`;
+      if (r.tex) key += `,t:${r.tex.ref.id}:${r.tex.flipX ? 1 : 0}:${q(r.tex.shade ?? 1)}`;
+    }
     let e = this.entries.get(key);
     if (e) {
       this.entries.delete(key); // refresh recency

@@ -33,6 +33,25 @@ export const LIMB_PALETTE = Object.freeze({
 /** Far-side parts are darkened by this factor (RGB only). */
 export const FAR_SHADE = 0.78;
 
+/**
+ * A decoded skin texture. `id` must be unique per image content (it keys the
+ * part-image cache). `argb` is row-major ARGB (alpha in the top byte).
+ */
+export interface TextureRef {
+  id: string;
+  width: number;
+  height: number;
+  argb: Uint32Array;
+}
+
+/** Texture on one rectangle; `flipX` draws it mirrored (facing left without authored left art). */
+export interface RectTexture {
+  ref: TextureRef;
+  flipX: boolean;
+  /** RGB multiplier (the far-side tint); 1 = unchanged. */
+  shade?: number;
+}
+
 export interface DetailArt {
   /** Suffix of the rectangle key: `${partId}.${name}`. */
   name: string;
@@ -42,11 +61,21 @@ export interface DetailArt {
   w: number;
   h: number;
   color: number;
+  /** Optional skin texture (decorations); drawn instead of `color`. */
+  texture?: TextureRef;
+  /** Draw order relative to the base: negative = behind it, else in front (default). */
+  order?: number;
 }
 
 export interface PartArt {
   color: number;
   details: readonly DetailArt[];
+  /** Optional skin texture for the base, authored facing right (+X forward). */
+  texture?: TextureRef;
+  /** Optional separately authored left-facing texture (used unflipped). */
+  textureLeft?: TextureRef;
+  /** Texture box in the part's local frame (model units): centre and size. Defaults to the part box. */
+  box?: { cx: number; cy: number; w: number; h: number };
 }
 
 const d = (name: string, x: number, y: number, w: number, h: number, color: number): DetailArt => Object.freeze({ name, x, y, w, h, color });
@@ -90,6 +119,8 @@ export interface ArtRect {
   /** Clockwise degrees about the rectangle's own centre. */
   rotationDeg: number;
   color: number;
+  /** Textured rectangles are always drawn as software-rotated part images. */
+  tex?: RectTexture;
 }
 
 export interface Bounds {
@@ -144,11 +175,20 @@ export function articulatedFrame(
     const it = byId.get(id)!;
     const a = art[id] ?? FALLBACK_ART;
     const k = it.far ? FAR_SHADE : 1;
-    rects.push({ key: id, part: id, cx: it.cx, cy: it.cy, w: it.w, h: it.h, rotationDeg: it.rotationDeg, color: shade(a.color, k) });
-    for (const det of a.details) {
+    const detail = (det: DetailArt) => {
       const [cx, cy] = screenPointOf(it, det.x, det.y, s);
-      rects.push({ key: `${id}.${det.name}`, part: id, cx, cy, w: det.w * s, h: det.h * s, rotationDeg: it.rotationDeg, color: shade(det.color, k) });
-    }
+      const r: ArtRect = { key: `${id}.${det.name}`, part: id, cx, cy, w: det.w * s, h: det.h * s, rotationDeg: it.rotationDeg, color: shade(det.color, k) };
+      if (det.texture) r.tex = { ref: det.texture, flipX: it.mirror, shade: k };
+      rects.push(r);
+    };
+    for (const det of a.details) if ((det.order ?? 0) < 0) detail(det);
+    if (a.texture) {
+      const box = a.box ?? { cx: 0, cy: 0, w: it.w / s, h: it.h / s };
+      const [cx, cy] = screenPointOf(it, box.cx, box.cy, s);
+      const left = it.mirror && a.textureLeft !== undefined;
+      rects.push({ key: id, part: id, cx, cy, w: box.w * s, h: box.h * s, rotationDeg: it.rotationDeg, color: shade(a.color, k), tex: { ref: left ? a.textureLeft! : a.texture, flipX: it.mirror && !left, shade: k } });
+    } else rects.push({ key: id, part: id, cx: it.cx, cy: it.cy, w: it.w, h: it.h, rotationDeg: it.rotationDeg, color: shade(a.color, k) });
+    for (const det of a.details) if ((det.order ?? 0) >= 0) detail(det);
   }
   const bounds = unionBounds(rects);
   if (o.floorY !== undefined) {

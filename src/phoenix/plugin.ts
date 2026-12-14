@@ -19,6 +19,7 @@ import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
+import { SkinRegistry } from "../client/skins/registry";
 import { ArticulatedPicture } from "./articulatedPet";
 import { StaticPetView } from "./staticPet";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
@@ -175,6 +176,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider, option
       placement: settings.placement === "top" ? ("top" as const) : ("bottom" as const),
     };
   };
+  const skins = new SkinRegistry((id, errors) => px.log.warn(`skin "${id}" rejected; keeping the default look:`, errors.slice(0, 5).join("; ")));
   if (renderMode === "static" || renderMode === "articulated") {
     try {
       // Exactly one picture per view: the legacy sprite, or (experimental) the
@@ -187,6 +189,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider, option
             // autonomous walking stays off and placement uses a safe width.
             viewportWidth: () => null,
             rotation: () => (settings.limbRotation === "native" ? "centre-cw-degrees" : "raster"),
+            skin: () => skins.get(settings.skin),
           })
         : undefined;
       staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main"), picture }, staticConfig());
