@@ -1,9 +1,10 @@
-import { KinematicModel } from "./index";
-import { CosmeticPhysics, MAX_LINEAR, MAX_POSITION, type PhysicsOptions, type RootVelocity } from "./physics";
+import { KinematicModel, type PartId } from "./index";
+import { CosmeticPhysics, MAX_ANGULAR, MAX_LINEAR, MAX_POSITION, type PhysicsOptions, type RootVelocity } from "./physics";
 
 const STRIDE = 3;
 const DRAG_LIMIT = 16;
 const RELEASE_WINDOW_SECONDS = 0.1;
+const TORQUE_SCALE = 1.8;
 const REST_VELOCITY = Object.freeze({ x: 0, y: 0, angle: 0 });
 
 export type InteractionTransition = "settled" | "timed-out" | "recovered" | "numerical-reset";
@@ -27,6 +28,8 @@ export class CosmeticInteraction {
   #maxX = DRAG_LIMIT;
   #velocityX = 0;
   #velocityY = 0;
+  #leverX = 0;
+  #leverY = 0;
 
   constructor(model: KinematicModel, options: PhysicsOptions = {}) {
     this.#model = model;
@@ -49,9 +52,13 @@ export class CosmeticInteraction {
   }
 
   /** Timestamps use a monotonic clock in seconds. Drag distances are world-space offsets from grab. */
-  beginGrab(now: number): boolean {
+  beginGrab(now: number, part?: PartId): boolean {
     if (this.mode !== "posed" || this.#grabbed || !Number.isFinite(now)) return false;
+    const grip = part === undefined ? 0 : this.#model.rig.parts.findIndex(node => node.id === part);
+    if (grip < 0) return false;
     this.#physics.readPose(this.#initial);
+    this.#leverX = this.#initial[grip * STRIDE] - this.#initial[0];
+    this.#leverY = this.#initial[grip * STRIDE + 1] - this.#initial[1];
     let bottom = Infinity;
     for (let i = 0; i < this.#model.rig.parts.length; i++) {
       const offset = i * STRIDE;
@@ -96,7 +103,10 @@ export class CosmeticInteraction {
     if (!this.#grabbed || !Number.isFinite(now) || now < this.#lastTime) return false;
     const recent = now - this.#lastTime <= RELEASE_WINDOW_SECONDS;
     this.#grabbed = false;
-    return this.launch(recent ? { x: this.#velocityX, y: this.#velocityY, angle: 0 } : REST_VELOCITY);
+    if (!recent) return this.launch(REST_VELOCITY);
+    const spin = TORQUE_SCALE * (this.#leverX * this.#velocityY - this.#leverY * this.#velocityX);
+    const angle = Math.max(-MAX_ANGULAR, Math.min(MAX_ANGULAR, spin));
+    return this.launch({ x: this.#velocityX, y: this.#velocityY, angle });
   }
 
   cancelGrab(): boolean {
@@ -107,6 +117,13 @@ export class CosmeticInteraction {
 
   launch(velocity: RootVelocity): boolean {
     if (this.#grabbed || this.mode !== "posed" || !this.#physics.enterRagdoll(velocity)) return false;
+    this.clearClock();
+    return true;
+  }
+
+  /** Re-enter ragdoll with the current recovery pose and velocity. */
+  interruptRecovery(): boolean {
+    if (this.mode !== "recovering" || !this.#physics.enterRagdoll()) return false;
     this.clearClock();
     return true;
   }
