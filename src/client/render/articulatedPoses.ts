@@ -1,4 +1,10 @@
-/** Maps semantic presentation and facial art onto the canonical headless pose sampler. */
+/**
+ * Maps semantic presentation and facial art onto the canonical HELD-POSE
+ * sampler: Codex's SkeletalAnimator (src/core/experimental/limbs) in held
+ * (discrete) mode, sampled once per named pose and cached. This is NOT the
+ * live ArticulatedCharacter: no timeline, no physics, no grabs or ragdoll and
+ * no #51 body condition run in the plugin. Each picture is one still pose.
+ */
 import { KinematicModel } from "../../core/experimental/limbs";
 import { SkeletalAnimator } from "../../core/experimental/limbs/animation";
 import type { Presentation } from "../presentation/mapper";

@@ -546,3 +546,31 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - import of user packs (no verified file API);
   - a C:U-compatible adapter (needs a separate permission record);
   - device verification of all of the above.
+
+### 21. #57 review fixes (`claude/integrated-preview`, from #57 `fcd8253` + develop `22867c7`)
+Branch from Codex's #57 head; #57's reviewed head and its artifact are untouched. Develop (#47/#51/#52) merged cleanly.
+- **Artwork bounds (review item 1):**
+  - `ArticulatedPicture.usableSkin()` checks a skin once (cached) across all 10 poses × 10 faces × both facings at 256 pt.
+  - If the rotated art union, decorations included, leaves the size × size box anywhere, the skin is **rejected** and the default look is drawn (logged once).
+  - Defence in depth: a picture that would still overhang is shrunk and shifted back into the box (`stats.shrunk`); built-in art never needs this.
+  - Test (fake host, real mounted nodes): 3 built-in skins × sizes 24/72/160 × 11 states × 6 reactions × 2 facings = 1188 renders, all inside the box within 1 pt of raster rounding.
+  - Oversized-skin rejection and the shrink path are both tested and mutation-checked.
+- **Viewport width:** `ASSUMED_MIN_WIDTH = 320` is documented as an **estimate**, not a guarantee. Split-screen or freeform windows can be narrower and still clip the right edge. Walking stays off while the width is only estimated.
+- **Speech (review item 2):** `DiscreteMount` (used by the bubble) is now fail-closed like `StaticPetView`:
+  - it removes before mounting, blocks while a removal is pending, and halts after a dropped remover. It previously mounted first and could leave two bubbles.
+  - Tests:
+    - removal before mount;
+    - blocked replacement;
+    - halt across lines and root changes;
+    - plugin root replacement moves pet and bubble to the new numeric root, one each;
+    - only the pet container has `onPress`; bubble and limb layer are `pointerEvents: "none"`;
+    - the bubble follows the pet's clamped, **requested** position.
+  - None of this shows what the device drew: mount and removal are unacknowledged, and pass-through is a prop check.
+- **PNG and raster resource review:**
+  - the decoder now rejects nonzero IHDR compression or filter methods;
+  - a fuzz test of every truncation and every single-bit flip only ever decodes within limits or throws `SkinImageError`;
+  - inflate output is capped by the header size; loops are bounded by input;
+  - an oversized part is now rasterised at a lower density instead of throwing during render;
+  - the part cache is bounded by count (96) **and** size (2 Mi URI characters).
+- **Wording (review item 3):** the plugin uses the canonical **held-pose sampler** (SkeletalAnimator in held mode, sampled once per pose). It is not the live `ArticulatedCharacter` timeline or physics; #51 body condition is not connected to the plugin.
+- **Tests:** vitest 299/299 (incl. QuickJS), core 69/69, mock-host 16/16, typecheck. Builds: preview 259961 B, production 262299 B.

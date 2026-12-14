@@ -102,6 +102,36 @@ describe("PNG reader (bounded)", () => {
   });
 });
 
+describe("PNG reader: hostile input (independent review for #57)", () => {
+  it("rejects unknown IHDR compression or filter methods", () => {
+    for (const at of [26, 27]) {
+      const b = rgbaPng(4, 4, () => [1, 2, 3, 255]).slice();
+      b[at] = 1;
+      expect(() => decodePng(b), String(at)).toThrow(/compression or filter/);
+    }
+  });
+
+  it("every truncation and every single-bit flip either decodes within the header size or throws SkinImageError (never another error, never larger)", () => {
+    const good = rgbaPng(9, 7, (x, y) => [x * 20, y * 30, (x * y) & 255, x % 3 ? 255 : 0]);
+    const check = (b: Uint8Array) => {
+      try {
+        const d = decodePng(b, 128);
+        expect(d.argb.length).toBe(d.width * d.height);
+        expect(d.width * d.height).toBeLessThanOrEqual(128 * 128);
+      } catch (e) {
+        expect(e).toBeInstanceOf(SkinImageError);
+      }
+    };
+    for (let n = 0; n < good.length; n++) check(good.subarray(0, n));
+    for (let i = 8; i < good.length; i++)
+      for (let bit = 0; bit < 8; bit++) {
+        const b = good.slice();
+        b[i] ^= 1 << bit;
+        check(b);
+      }
+  });
+});
+
 describe("skin pack reader (core schema #52, transactional)", () => {
   const pack = patchworkPack();
   const manifest = () => JSON.parse(pack.manifest);

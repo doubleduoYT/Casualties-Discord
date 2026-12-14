@@ -13,11 +13,16 @@
  *    later root, even the same id, mounts again;
  *  - a root change marks a replacement that stays pending across throttled
  *    syncs until it is mounted;
- *  - removers that throw are retried a bounded number of times, then dropped
- *    with a log line; ui.mount failures back off and stop after a bound.
+ *  - FAIL-CLOSED replacement (as StaticPetView after the #50 review): the old
+ *    tree's removal is queued BEFORE the new tree is mounted; while any
+ *    remover that threw is still pending, nothing new is mounted; a remover
+ *    that keeps failing is dropped after a bounded number of attempts and the
+ *    slot then HALTS (never mounts again in this plugin instance), so a tree
+ *    that may still be on screen is never joined by a second one;
+ *  - ui.mount failures back off and stop after a bound.
  * Sunbird queues mount and removal as separate worker jobs and acknowledges
- * neither, so a replacement is neither atomic nor guaranteed gap-free; the
- * generation guard covers the overlap.
+ * neither: a remover that returns only means the removal was queued. Removing
+ * first trades a possible short overlap for a possible short gap.
  *
  * Extracted unchanged from StaticPetView (CLIENT-003) so the speech bubble
  * uses the same rules instead of a second copy.
@@ -53,6 +58,8 @@ export interface DiscreteMountStats {
   errors: number;
   mountFailures: number;
   droppedRemovers: number;
+  /** Syncs that wanted to mount but waited for a pending removal (or a halt). */
+  blockedByRemoval: number;
 }
 
 export interface DiscreteMountOptions {
@@ -81,9 +88,11 @@ export class DiscreteMount {
   private failedKey: string | null = null;
   private loggedNoRoot = false;
   private disposed = false;
+  /** A remover was dropped: a tree may linger natively, so this slot never mounts again. */
+  private halted = false;
   private readonly now: () => number;
   private readonly throttle: RemountThrottle;
-  readonly stats: DiscreteMountStats = { mounts: 0, unmounts: 0, throttled: 0, rootWaits: 0, rootChanges: 0, rootLosses: 0, taps: 0, staleTaps: 0, errors: 0, mountFailures: 0, droppedRemovers: 0 };
+  readonly stats: DiscreteMountStats = { mounts: 0, unmounts: 0, throttled: 0, rootWaits: 0, rootChanges: 0, rootLosses: 0, taps: 0, staleTaps: 0, errors: 0, mountFailures: 0, droppedRemovers: 0, blockedByRemoval: 0 };
 
   constructor(
     private readonly px: PhoenixApi,
@@ -117,6 +126,10 @@ export class DiscreteMount {
 
   get isDisposed(): boolean {
     return this.disposed;
+  }
+
+  get isHalted(): boolean {
+    return this.halted;
   }
 
   /** Brings the slot in line with `key` (null = nothing shown). Cheap when nothing changed. */
@@ -159,6 +172,10 @@ export class DiscreteMount {
     }
     if (!keyChanged && !this.forceRemount) return;
     if (this.failedKey === key && this.mountFailures >= MAX_MOUNT_FAILURES) return;
+    if (this.halted || this.retired.length > 0) {
+      this.stats.blockedByRemoval++;
+      return; // never add a tree while an earlier one may still be on screen
+    }
 
     if (!this.throttle.allowed(now)) {
       this.stats.throttled++;
@@ -227,7 +244,11 @@ export class DiscreteMount {
 
   private mount(key: string, parent: number | "alias", now: number, build: BuildTree) {
     const old = this.active;
-    this.active = null; // old generation is inert before the new mount is queued
+    this.active = null; // old generation is inert before anything is queued
+    if (old && !this.remove(old.remover)) {
+      this.forceRemount = true; // mount once the removal has gone through
+      return;
+    }
     const gen = this.nextGen++;
     let remover: Remover;
     try {
@@ -239,7 +260,6 @@ export class DiscreteMount {
       this.failedKey = key;
       this.retryAt = now + Math.min(ROOT_RETRY_MAX_MS, ROOT_RETRY_MIN_MS * 2 ** this.mountFailures);
       this.px.log.error(`${this.opts.name} mount failed`, String(err));
-      if (old) this.remove(old.remover); // never leave a stale tree behind
       this.forceRemount = true;
       if (this.mountFailures >= MAX_MOUNT_FAILURES) this.px.log.warn(`${this.opts.name}: ${MAX_MOUNT_FAILURES} mount failures, waiting for a state change`);
       return;
@@ -249,20 +269,19 @@ export class DiscreteMount {
     this.mountFailures = 0;
     this.failedKey = null;
     this.stats.mounts++;
-    // Create, then queue removal of the previous tree. The two worker jobs are
-    // ordered but not atomic; a short overlap or gap is possible and the old
-    // tree's callbacks are already inert.
-    if (old) this.remove(old.remover);
   }
 
-  private remove(r: Remover) {
+  /** Queues removal; false when the remover threw (kept for bounded retries). */
+  private remove(r: Remover): boolean {
     try {
       r();
       this.stats.unmounts++;
+      return true;
     } catch (err) {
       this.stats.errors++;
       this.retired.push({ remover: r, attempts: 1 });
       this.px.log.warn(`${this.opts.name} unmount failed, will retry`, String(err));
+      return false;
     }
   }
 
@@ -276,7 +295,8 @@ export class DiscreteMount {
       } catch (err) {
         if (r.attempts + 1 >= MAX_REMOVE_ATTEMPTS) {
           this.stats.droppedRemovers++;
-          this.px.log.error(`${this.opts.name}: remover failed ${MAX_REMOVE_ATTEMPTS} times, dropped`, String(err));
+          this.halted = true;
+          this.px.log.error(`${this.opts.name}: remover failed ${MAX_REMOVE_ATTEMPTS} times, dropped; this slot stops drawing to avoid a duplicate`, String(err));
         } else keep.push({ remover: r.remover, attempts: r.attempts + 1 });
       }
     }

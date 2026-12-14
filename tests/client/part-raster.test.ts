@@ -70,12 +70,33 @@ describe("rasterizePart", () => {
     expect(palette[pixels[2 * W + 2]]).toBe(0xffd9a066);
   });
 
-  it("rejects empty input, bad density and oversized parts", () => {
+  it("rejects empty input, bad density and non-finite geometry; draws oversized parts coarser, never past the pixel budget", () => {
     expect(() => rasterizePart([])).toThrow(RangeError);
     expect(() => rasterizePart([rect()], 0)).toThrow(RangeError);
     expect(() => rasterizePart([rect()], NaN)).toThrow(RangeError);
-    const side = Math.ceil(Math.sqrt(RASTER_MAX_PIXELS)) + 2;
-    expect(() => rasterizePart([rect({ w: side, h: side })], 1)).toThrow(RangeError);
+    expect(() => rasterizePart([rect({ w: Infinity })], 2)).toThrow(RangeError);
+    for (const side of [Math.ceil(Math.sqrt(RASTER_MAX_PIXELS)) + 2, 400, 3000, 100_000])
+      for (const rotationDeg of [0, 37]) {
+        const r = rasterizePart([rect({ w: side, h: side * 0.6, rotationDeg })], 2);
+        expect(r.image.width * r.image.height).toBeLessThanOrEqual(RASTER_MAX_PIXELS);
+        expect(r.density).toBeLessThan(2);
+        expect(r.w).toBeGreaterThanOrEqual(side * 0.6 - 1); // still covers the part, at a lower density
+      }
+    expect(rasterizePart([rect()], 2).density).toBe(2); // ordinary parts keep the requested density
+  });
+
+  it("the cache is bounded by size as well as count, and always keeps the newest entry", () => {
+    const c = new PartRasterCache(1024, 2, 4000);
+    for (let i = 0; i < 200; i++) c.get("p", [rect({ w: 10 + i, h: 8, color: 0xff000000 + i })]);
+    expect(c.chars).toBeLessThanOrEqual(4000);
+    expect(c.size).toBeGreaterThan(0);
+    expect(c.size).toBeLessThan(200);
+    const tiny = new PartRasterCache(8, 2, 1); // smaller than any entry: still serves, holds one
+    tiny.get("p", [rect()]);
+    tiny.get("q", [rect({ w: 3 })]);
+    expect(tiny.size).toBe(1);
+    tiny.clear();
+    expect([tiny.size, tiny.chars]).toEqual([0, 0]);
   });
 });
 

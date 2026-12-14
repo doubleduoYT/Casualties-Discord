@@ -40,14 +40,23 @@ export const RASTER_MAX_PIXELS = 256 * 256;
  * ones, like the view tree. Rotation is clockwise degrees about each rect
  * centre, matching ArtRect.
  */
-export function rasterizePart(rects: readonly ArtRect[], density = RASTER_DENSITY): { image: IndexedImage; left: number; top: number; w: number; h: number } {
+export function rasterizePart(rects: readonly ArtRect[], requested = RASTER_DENSITY): { image: IndexedImage; left: number; top: number; w: number; h: number; density: number } {
   if (rects.length === 0) throw new RangeError("No rectangles to rasterize");
-  if (!(density > 0 && density <= 8)) throw new RangeError("Invalid raster density");
+  if (!(requested > 0 && requested <= 8)) throw new RangeError("Invalid raster density");
   const b = unionBounds(rects);
-  const left = Math.floor(b.left * density) / density;
-  const top = Math.floor(b.top * density) / density;
-  const W = Math.max(1, Math.ceil((b.right - left) * density));
-  const H = Math.max(1, Math.ceil((b.bottom - top) * density));
+  if (![b.left, b.top, b.right, b.bottom].every(Number.isFinite)) throw new RangeError("Part geometry is not finite");
+  // A part too large for the pixel budget at the requested density is drawn
+  // coarser (never refused, never larger): the budget bounds memory and time.
+  let density = requested;
+  let left = 0, top = 0, W = 0, H = 0;
+  for (let i = 0; i < 64; i++) {
+    left = Math.floor(b.left * density) / density;
+    top = Math.floor(b.top * density) / density;
+    W = Math.max(1, Math.ceil((b.right - left) * density));
+    H = Math.max(1, Math.ceil((b.bottom - top) * density));
+    if (W * H <= RASTER_MAX_PIXELS) break;
+    density *= 0.85 * Math.sqrt(RASTER_MAX_PIXELS / (W * H));
+  }
   if (W * H > RASTER_MAX_PIXELS) throw new RangeError("Part image too large");
   const palette: number[] = [0x00000000];
   const index = new Map<number, number>();
@@ -101,7 +110,7 @@ export function rasterizePart(rects: readonly ArtRect[], density = RASTER_DENSIT
       }
     }
   }
-  return { image: { width: W, height: H, pixels, palette }, left, top, w: W / density, h: H / density };
+  return { image: { width: W, height: H, pixels, palette }, left, top, w: W / density, h: H / density, density };
 }
 
 function nearest(palette: readonly number[], argb: number): number {
@@ -123,13 +132,19 @@ function nearest(palette: readonly number[], argb: number): number {
  * its own bounds (so the same pose at another screen position hits) plus
  * colours and density.
  */
+/** Upper bound on the characters of all cached data URIs (≈ bytes held by the cache). */
+export const RASTER_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+
 export class PartRasterCache {
   private readonly entries = new Map<string, { uri: string; dx: number; dy: number; w: number; h: number }>();
   /** Encodings performed (cache misses). */
   encodes = 0;
+  /** Characters held in cached URIs. */
+  chars = 0;
 
-  constructor(readonly capacity = 96, readonly density = RASTER_DENSITY) {
+  constructor(readonly capacity = 96, readonly density = RASTER_DENSITY, readonly maxChars = RASTER_CACHE_MAX_CHARS) {
     if (!Number.isInteger(capacity) || capacity < 1 || capacity > 1024) throw new RangeError("capacity must be an integer in [1, 1024]");
+    if (!(maxChars >= 1)) throw new RangeError("maxChars must be positive");
   }
 
   get size(): number {
@@ -153,7 +168,13 @@ export class PartRasterCache {
       const r = rasterizePart(rects, this.density);
       e = { uri: pngDataUri(r.image), dx: r.left - ox, dy: r.top - oy, w: r.w, h: r.h };
       this.encodes++;
-      while (this.entries.size >= this.capacity) this.entries.delete(this.entries.keys().next().value as string);
+      // Evict least recently used entries by count and by size; the new entry is always kept.
+      while (this.entries.size > 0 && (this.entries.size >= this.capacity || this.chars + e.uri.length > this.maxChars)) {
+        const oldest = this.entries.keys().next().value as string;
+        this.chars -= this.entries.get(oldest)!.uri.length;
+        this.entries.delete(oldest);
+      }
+      this.chars += e.uri.length;
     }
     this.entries.set(key, e);
     return { part, left: ox + e.dx, top: oy + e.dy, w: e.w, h: e.h, uri: e.uri };
@@ -161,5 +182,6 @@ export class PartRasterCache {
 
   clear(): void {
     this.entries.clear();
+    this.chars = 0;
   }
 }
