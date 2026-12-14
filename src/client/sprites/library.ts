@@ -51,8 +51,8 @@ export class SpriteLibrary {
   private geometry: { body: Packed; face: Packed; fx: Packed; clips: Record<string, ClipDef>; anchors: { x: number; y: number }[] } | null = null;
   private cache = new Map<string, SpriteSet>();
   private frames = new Map<string, string>();
-  /** Frame-cache capacity: a fixed, validated bound (see constructor). */
-  readonly maxFrames: number;
+  /** Frame-cache capacity: validated in the constructor, private, so it cannot change at runtime. */
+  readonly #maxFrames: number;
   encodeCount = 0;
   /** Single-frame PNG encodings (see frameUri). */
   frameEncodeCount = 0;
@@ -66,7 +66,12 @@ export class SpriteLibrary {
     // [1, 256]. Anything else (negative, 0, NaN, Infinity, fractions) throws
     // here, so eviction can never loop forever or become unbounded.
     if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > 256) throw new RangeError("maxFrames must be an integer in [1, 256]");
-    this.maxFrames = maxFrames;
+    this.#maxFrames = maxFrames;
+  }
+
+  /** Read-only at runtime too (getter only; assignment throws in strict code). */
+  get maxFrames(): number {
+    return this.#maxFrames;
   }
 
   private build() {
@@ -169,7 +174,7 @@ export class SpriteLibrary {
     this.frameEncodeCount++;
     const uri = pngDataUri({ width: fw, height: fh, pixels, palette: paletteFor(appearance) });
     this.frames.set(key, uri);
-    while (this.frames.size > this.maxFrames) this.frames.delete(this.frames.keys().next().value as string);
+    while (this.frames.size > this.#maxFrames) this.frames.delete(this.frames.keys().next().value as string);
     return uri;
   }
 

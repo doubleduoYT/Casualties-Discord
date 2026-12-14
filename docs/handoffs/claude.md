@@ -431,3 +431,7 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - Regression tests (`static-frame-images`, now 5): the invalid values -1, 0, 0.5, 257, NaN and ±Infinity throw, while 1/16/256 are accepted; across 200 interleaved hits and misses at capacity 4 the cache never grows past its capacity and keeps LRU order with hit-refresh; capacity 1 works. Mutation check: replacing the eviction loop with a loose bound fails the test.
   - Visual output is unchanged: the pixel/palette equality and geometry tests still pass for every frame.
   - `npm run test:all` → vitest 214/214 (before the develop merge), core passed.
+- **Hardening (owner request):**
+  - The frame-equality test now also checks the **tRNS (transparency) chunk** for every frame of every palette (5 palettes × body + face), and that palette index 0 is fully transparent.
+  - `maxFrames` is now a private field behind a getter, so it is immutable at runtime as well: assignment throws `TypeError` and the bound still holds (new test).
+  - Static frame tests: 6.

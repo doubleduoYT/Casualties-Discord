@@ -6,6 +6,7 @@ import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { layoutStaticPose } from "../../src/client/render/staticPose";
 import { SpriteLibrary } from "../../src/client/sprites/library";
+import { PALETTE_IDS } from "../../src/client/sprites/palettes";
 
 function decode(uri: string) {
   const buf = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
@@ -27,23 +28,30 @@ function decode(uri: string) {
 }
 
 describe("per-frame static images", () => {
-  it("each frame image has exactly the pixels and palette of its atlas cell (body and face)", () => {
-    const lib = new SpriteLibrary(3, 3, 64);
-    const set = lib.get({ palette: "slate" });
+  it("each frame image has exactly the pixels, palette and transparency of its atlas cell (body and face, every palette)", () => {
+    const lib = new SpriteLibrary(3, 3, 256);
+    for (const palette of PALETTE_IDS) {
+    const set = lib.get({ palette });
     for (const kind of ["body", "face"] as const) {
       const atlas = set[kind];
       const a = decode(atlas.uri);
+      expect(a.trns, `${palette} ${kind} atlas tRNS`).toBeDefined();
+      // index 0 must be fully transparent, or the clip box would paint a background
+      expect(a.trns![0]).toBe(0);
       for (let i = 0; i < atlas.frameCount; i++) {
-        const f = decode(lib.frameUri({ palette: "slate" }, kind, i));
+        const f = decode(lib.frameUri({ palette }, kind, i));
         expect([f.width, f.height]).toEqual([atlas.frameWidth, atlas.frameHeight]);
         expect(f.plte.equals(a.plte)).toBe(true);
+        expect(f.trns, `${palette} ${kind} ${i} tRNS`).toBeDefined();
+        expect(f.trns!.equals(a.trns!), `${palette} ${kind} ${i} tRNS`).toBe(true);
         const ox = (i % atlas.cols) * atlas.frameWidth;
         const oy = Math.floor(i / atlas.cols) * atlas.frameHeight;
         for (let y = 0; y < f.height; y++) {
           const row = a.pixels.subarray((oy + y) * a.width + ox, (oy + y) * a.width + ox + f.width);
-          expect(Buffer.from(f.pixels.subarray(y * f.width, (y + 1) * f.width)).equals(Buffer.from(row)), `${kind} ${i} row ${y}`).toBe(true);
+          expect(Buffer.from(f.pixels.subarray(y * f.width, (y + 1) * f.width)).equals(Buffer.from(row)), `${palette} ${kind} ${i} row ${y}`).toBe(true);
         }
       }
+    }
     }
   });
 
@@ -62,6 +70,19 @@ describe("per-frame static images", () => {
     for (const bad of [-1, 0, 0.5, 257, NaN, Infinity, -Infinity]) expect(() => new SpriteLibrary(3, 3, bad), String(bad)).toThrow(RangeError);
     for (const ok of [1, 16, 256]) expect(new SpriteLibrary(3, 3, ok).maxFrames).toBe(ok);
     expect(new SpriteLibrary().maxFrames).toBe(16);
+  });
+
+  it("capacity is immutable at runtime: assignment throws and the bound still holds", () => {
+    const lib = new SpriteLibrary(3, 3, 2);
+    expect(() => {
+      (lib as unknown as { maxFrames: number }).maxFrames = -1;
+    }).toThrow(TypeError);
+    expect(() => {
+      (lib as unknown as { maxFrames: number }).maxFrames = Infinity;
+    }).toThrow(TypeError);
+    expect(lib.maxFrames).toBe(2);
+    for (let i = 0; i < 10; i++) lib.frameUri({ palette: "slate" }, "face", i);
+    expect(lib.frameCacheSize).toBe(2);
   });
 
   it("never exceeds capacity on misses or hits, and evicts least recently used (hits refresh recency)", () => {
