@@ -574,3 +574,32 @@ Branch from Codex's #57 head; #57's reviewed head and its artifact are untouched
   - the part cache is bounded by count (96) **and** size (2 Mi URI characters).
 - **Wording (review item 3):** the plugin uses the canonical **held-pose sampler** (SkeletalAnimator in held mode, sampled once per pose). It is not the live `ArticulatedCharacter` timeline or physics; #51 body condition is not connected to the plugin.
 - **Tests:** vitest 299/299 (incl. QuickJS), core 69/69, mock-host 16/16, typecheck. Builds: preview 259961 B, production 262299 B.
+
+
+## 22. Pet lab, synthetic body condition, skin matrix (branch `claude/integrated-preview`)
+
+- **Pet lab** (`experiments/pet-lab/`, Priority 3). There is no verified Sunbird path for a continuous presentation (see the lab README for the six missing capabilities), so the lab is an isolated local runtime and transport prototype:
+  - host model: Codex's mock unchanged, plus a lab appearance, texture and touch channel;
+  - stable part ids; acknowledged batches; coalescing; attributed touch; root-generation isolation; safe cleanup;
+  - `ArticulatedCharacter` is the canonical motion.
+  - Browser evidence only.
+- **Body condition** (Priority 4). The isolated #51 model is connected in the lab only, to posture, expression, mobility, pain reactions and per-part art:
+  - Patchwork authored `hurt` variants for the arm and leg segments; `conditionArt.ts` overlays drawn inside the rig part box;
+  - `skinArt` takes per-part conditions;
+  - headless CLI `condition-lab.mjs`.
+  - The plugin, survival, injuries and saves are unchanged.
+- **Skin matrix** (Priority 5, `tests/client/skin-matrix.test.ts`), covering Default, Patchwork and Frost:
+  - all 16 parts drawn (textured: 0, 14 with fallback hands, and 16 respectively);
+  - every image's texture is decoded, pivots lie in [0, 1], limits hold;
+  - every face × facing × pose frames with finite geometry; left art is unflipped or the right art mirrored;
+  - condition variants versus overlays; overlays inside the rig box; decoration layers; bounded per-part art cache.
+  - The existing bounds test still covers the plugin's 1188 renders.
+- **External import (investigated, not built):**
+  - `loadSkinPack(id, manifest, files)` already takes an in-memory pack, under client limits (64 files, 64 KiB each, 512 KiB total, 128 px per side, 128 Ki pixels) that are within the core limits.
+  - The missing piece is a source of bytes. No Sunbird file picker, storage or document API is verified at pin 9823d96, and the plugin must not fetch from the network.
+  - So there is no import control. It needs a verified host API plus a permission record for any third-party pack.
+- **Tests:**
+  - vitest 321/321 (incl. QuickJS), core 69/69, mock-host 16/16;
+  - typecheck (plugin plus lab `experiments/pet-lab/tsconfig.json`);
+  - Chromium lab self-test 22/22; condition-lab CLI run.
+  - No device test.

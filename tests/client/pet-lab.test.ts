@@ -199,3 +199,78 @@ describe("pet lab: appearance channel", () => {
     expect(s.host.enqueueAppearance(owner, h, { generation: h.generation, sequence: 999, parts: {} }).status).toBe("closed");
   });
 });
+
+describe("pet lab: isolated body condition (#51) → presentation", () => {
+  it("injured legs: exhausted posture, hurt face, no walking, pain reactions at a bounded cadence; per-part art (skin variant or overlay)", async () => {
+    const s = setup();
+    s.pet.setSkin(s.skins.get("patchwork"));
+    s.pet.setStance("walk");
+    await s.frames(30);
+    for (const id of ["leftThigh", "rightThigh", "leftShin", "rightShin"] as const) s.pet.setPartCondition(id, { integrity: 0.4, pain: 0.6, impairment: 0.6 });
+    s.pet.setPartCondition("leftForearm", { bleed: 0.5 });
+    await s.frames(300); // 5 s
+    expect(s.pet.condition.stance).toBe("exhausted");
+    expect(s.pet.character.clip === "exhausted" || s.pet.character.clip === "pain").toBe(true);
+    expect(s.pet.condition.expression).toBe("hurt");
+    const specs = s.state()[0].specs;
+    // Patchwork authors "impaired"? No: legs are impaired → overlay; arms get a bleeding overlay.
+    expect(specs.get("leftThigh")!.details.some((d) => d.color === 0xff5b6470) || specs.get("leftThigh")!.base?.texture?.includes("hurt")).toBe(true);
+    expect(specs.get("leftForearm")!.details.some((d) => d.color === 0xffb3262e)).toBe(true);
+    const pains = s.pet.log.filter((l) => l === "react pain (condition)").length;
+    expect(pains).toBeGreaterThanOrEqual(1);
+    expect(pains).toBeLessThanOrEqual(2); // ≤ one per 4 s
+    expect(s.pet.publisher.stats.mounts).toBe(1);
+  });
+
+  it("a hurt part uses the skin's authored condition variant when it exists (Patchwork arms), the overlay otherwise (Frost)", async () => {
+    const s = setup();
+    s.pet.setSkin(s.skins.get("patchwork"));
+    s.pet.setPartCondition("leftUpperArm", { pain: 0.5 });
+    await s.frames(10);
+    const pw = s.state()[0].specs.get("leftUpperArm")!;
+    expect(pw.base?.texture).toBe("patchwork/limbs/upperarm-hurt.png");
+    expect(pw.details.some((d) => d.color === 0xfff3eee2)).toBe(false);
+    s.pet.setSkin(s.skins.get("frost"));
+    await s.frames(10);
+    const fr = s.state()[0].specs.get("leftUpperArm")!;
+    expect(fr.base?.texture).toBe("frost/limbs/upperarm.png");
+    expect(fr.details.some((d) => d.color === 0xfff3eee2)).toBe(true); // procedural bandage
+  });
+
+  it("recovery over synthetic time restores posture and expression; production survival is untouched", async () => {
+    const s = setup();
+    s.pet.setStance("stand");
+    for (const id of ["leftThigh", "rightThigh", "leftShin", "rightShin"] as const) s.pet.setPartCondition(id, { integrity: 0.4, pain: 0.6, impairment: 0.7 });
+    await s.frames(10);
+    expect(s.pet.condition.stance).toBe("exhausted");
+    s.pet.advanceCondition(3 * 3600);
+    await s.frames(60);
+    expect(s.pet.condition.stance).toBeNull();
+    expect(s.pet.condition.expression).toBeNull();
+    expect(Object.keys(s.pet.condition.parts)).toEqual([]);
+    expect(s.pet.character.clip).toBe("stand");
+    s.pet.setAlertness(0.05);
+    await s.frames(30);
+    expect(s.pet.character.clip).toBe("incapacitated");
+    s.pet.setAlertness(1);
+    await s.frames(120);
+    expect(s.pet.character.clip === "rise" || s.pet.character.clip === "stand").toBe(true);
+  });
+});
+
+describe("headless condition laboratory", () => {
+  it("prints a monotone recovery timeline for each scenario with one mount", async () => {
+    const { runConditionLab } = await import("../../experiments/pet-lab/conditionLab");
+    for (const name of ["legs", "arm", "collapse"]) {
+      const rows = runConditionLab(name, "frost");
+      expect(rows[0]).toMatchObject({ t: "healthy", clip: "walk", parts: "none" });
+      expect(rows[1].parts).not.toBe("none");
+      const last = rows[rows.length - 1];
+      expect(last).toMatchObject({ clip: "walk", expression: "-", parts: "none", mobility: 1 });
+      for (let i = 2; i < rows.length; i++) expect(rows[i].mobility).toBeGreaterThanOrEqual(rows[i - 1].mobility);
+      expect(rows.every((r) => r.mounts === 1)).toBe(true);
+    }
+    expect(runConditionLab("legs", "frost")[1].parts).toContain("(overlay)");
+    expect(() => runConditionLab("nope")).toThrow(RangeError);
+  });
+});

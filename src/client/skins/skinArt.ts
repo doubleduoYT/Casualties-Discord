@@ -40,13 +40,20 @@ export function skinCondition(pose: string): string | undefined {
   return pose === "incapacitated" ? "incapacitated" : undefined;
 }
 
-export function skinArt(skin: LoadedSkin, face: FaceName, rig: RigView, condition?: string): Readonly<Record<string, PartArt>> {
+/**
+ * `condition` applies to every part; `partConditions` (e.g. from the
+ * isolated #51 body-condition presenter) overrides it per part.
+ */
+export function skinArt(skin: LoadedSkin, face: FaceName, rig: RigView, condition?: string, partConditions?: Readonly<Partial<Record<string, string>>>): Readonly<Record<string, PartArt>> {
   let byKey = tables.get(skin);
   if (!byKey) {
     byKey = new Map();
     tables.set(skin, byKey);
   }
-  const cacheKey = `${face}|${condition ?? ""}`;
+  const per = partConditions ? Object.entries(partConditions).filter(([, v]) => v).sort(([a], [b]) => (a < b ? -1 : 1)) : [];
+  const cacheKey = `${face}|${condition ?? ""}|${per.map(([k, v]) => `${k}=${v}`).join(",")}`;
+  // Per-part conditions are few at a time; keep the per-skin table bounded anyway.
+  if (byKey.size >= 256) byKey.clear();
   const hit = byKey.get(cacheKey);
   if (hit) return hit;
   const tex = (path: string): SkinTexture => skin.textures.get(path)!;
@@ -55,7 +62,7 @@ export function skinArt(skin: LoadedSkin, face: FaceName, rig: RigView, conditio
   for (const rp of rig.parts) {
     const sp = skin.semantic.parts[rp.id as keyof typeof skin.semantic.parts];
     if (!sp) continue; // fallback: procedural placeholder
-    const look: Appearance = resolveAppearance(sp, face, condition);
+    const look: Appearance = resolveAppearance(sp, face, partConditions?.[rp.id] ?? condition);
     const details: DetailArt[] = [];
     if (rp.id === "head" && Object.keys(sp.expressions).length === 0) for (const d of base.head.details) details.push(d);
     for (const d of sp.decorations) {

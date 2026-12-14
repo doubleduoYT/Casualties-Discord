@@ -33,13 +33,29 @@ Interactive controls:
 
 ## Evidence (browser only)
 
-- **Chromium self-test passes 15 checks:**
+- **Chromium self-test passes 22 checks** (15 interaction checks below, plus 7 condition checks: injured legs give way to an exhausted posture; hurt face and pain reaction; injured parts change art; bleeding arm shows a stained bandage; low alertness collapses; synthetic recovery returns to the user's walk; condition changes never add a mount):
   - one mount with 16 stable nodes; continuous idle animation through acknowledged batches;
   - a touch outside the pet is never owned; head and body petting;
   - long-press grab, drag, release into ragdoll, settle and canonical recovery, all with one mount;
   - skin change while walking; second skin plus a turn;
   - root replacement cancels a drag without a throw and stops delivering that pointer, then one fresh mount appears on the new root.
-- **Node:** `tests/client/pet-lab.test.ts` (10 tests): backpressure under a host that stops acknowledging; stale touches; forged handles.
+- **Node:** `tests/client/pet-lab.test.ts` (14 tests): backpressure under a host that stops acknowledging; stale touches; forged handles; condition → posture, expression, mobility, pain cadence, per-part art, recovery; the headless lab.
+
+## Body-condition laboratory (isolated #51 model)
+
+The page has a **synthetic body condition** panel: presets (healthy, injured legs, bleeding left arm, low alertness, collapsed), a part selector with integrity / pain / bleed / impairment sliders, alertness, and "recover 60 s / 1 h". The values feed Codex's `ExperimentalBodyCondition` and `presentBodyCondition` only:
+
+| Presenter output | Lab effect |
+|---|---|
+| `stance` (exhausted / incapacitated) | Overrides the chosen stance; the user's stance comes back when it clears. |
+| `strideScale` | Below 0.3 a walk becomes a stand. |
+| `expression` (hurt / tired) | Face, unless a transient interaction face (pet, grab) is showing. |
+| `reaction: "pain"` | A `pain` reaction, at most once per 4 s, only while posed. |
+| `parts` (hurt / bleeding / impaired) | The skin's authored condition variant if it has one (Patchwork: bandaged `hurt` arm and leg segments), otherwise an original procedural overlay inside the rig part box (bandage, stain, sling). |
+
+Headless, no browser: `node experiments/pet-lab/condition-lab.mjs [legs|arm|collapse|all] [default|patchwork|frost]` prints a timeline (posture, clip, expression, mobility, marked parts with variant/overlay, pain reactions, mounts) from injury through 3 h of synthetic recovery.
+
+The input is synthetic. Nothing is saved; production survival, injuries and saves are untouched, and the plugin does not call the condition presenter.
 
 ## What Sunbird would need (not available at pin 9823d96 or upstream 1bdb51f)
 

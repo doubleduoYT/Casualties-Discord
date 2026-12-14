@@ -20,6 +20,7 @@
  * Pure TypeScript: no DOM. The browser page renders the applied snapshots.
  */
 // The mock is plain JS; its surface is described structurally here.
+// @ts-expect-error -- untyped JS module; MockHost below is its checked structural surface.
 import { MockMountedSubtreeHost } from "../mounted-subtree/mock-host.mjs";
 
 export type Owner = object;
@@ -76,6 +77,7 @@ interface MockHost {
   submit(owner: Owner, handle: Handle, sequence: number): boolean;
   applySubmitted(owner: Owner, handle: Handle, sequence: number): boolean;
   acknowledge(owner: Owner, handle: Handle, sequence: number): boolean;
+  dispatch(owner: Owner, handle: Handle, sequence: number): boolean;
   snapshot(owner: Owner, handle: Handle): Map<string, Partial<TransformPatch>> | null;
   remove(owner: Owner, handle: Handle): void;
   unload(owner: Owner): void;

@@ -95,6 +95,14 @@ function scarf(): PixelCanvas {
   return c;
 }
 
+/** A white bandage band with stitches across the middle of a panel (original). */
+function bandaged(c: PixelCanvas): PixelCanvas {
+  const y0 = Math.floor(c.height * 0.4), y1 = Math.max(y0 + 2, Math.floor(c.height * 0.6));
+  c.rect(0, y0, c.width, y1 - y0, W);
+  for (let x = 1; x < c.width; x += 3) c.set(x, y0, S);
+  return c;
+}
+
 function bow(): PixelCanvas {
   const c = new PixelCanvas(10, 8);
   c.rect(0, 1, 4, 6, P);
@@ -144,7 +152,10 @@ export function patchworkPack(frost = false): SkinPackFiles {
     ["UpperArm", 0.055, 0.135, O], ["Forearm", 0.048, 0.125, C], ["Thigh", 0.082, 0.2, O], ["Shin", 0.058, 0.19, C], ["Foot", 0.105, 0.05, O],
   ];
   pairs.forEach(([seg, w, l, patch], i) => {
-    const look = { base: { right: img(limb(seg.toLowerCase(), w, l, patch, i + 1), w, l) } };
+    const look: Record<string, unknown> = { base: { right: img(limb(seg.toLowerCase(), w, l, patch, i + 1), w, l) } };
+    // Patchwork authors a bandaged "hurt" variant for arm and leg segments (per-part
+    // condition art); Frost relies on the renderer's procedural condition overlay.
+    if (!frost && seg !== "Foot") look.conditions = { hurt: { right: img(add(`limbs/${seg.toLowerCase()}-hurt.png`, bandaged(panel(...dims(w, l), patch, i + 1))), w, l) } };
     parts[`left${seg}`] = look;
     parts[`right${seg}`] = look;
   });

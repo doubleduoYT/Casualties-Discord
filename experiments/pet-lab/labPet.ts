@@ -20,6 +20,9 @@ import { FAR_SHADE } from "../../src/client/render/limbArt";
 import { presentPose, type DrawItem, type Facing } from "../../src/client/render/limbPresentation";
 import type { LoadedSkin } from "../../src/client/skins/manifest";
 import { skinArt } from "../../src/client/skins/skinArt";
+import { ExperimentalBodyCondition, type ConditionInput } from "../../src/core/experimental/limbs/condition";
+import { presentBodyCondition, type ConditionPresentation } from "../../src/core/experimental/limbs/conditionPresentation";
+import { withConditionOverlays } from "../../src/client/render/conditionArt";
 import { GestureController } from "./gestures";
 import type { DetailSpec, LabHost, Owner, PartSpec, TransformPatch } from "./labHost";
 import { PetPublisher } from "./publisher";
@@ -62,6 +65,14 @@ export class LabPet {
   private appearanceKey = "";
   private originX: number;
   private dirty = true;
+  /** Isolated #51 synthetic body condition: cosmetic input only, no gameplay authority. */
+  readonly body = new ExperimentalBodyCondition();
+  private alertness = 1;
+  readonly condition: ConditionPresentation = { stance: null, reaction: null, expression: null, strideScale: 1, parts: {} };
+  private userStance: CharacterStance = "stand";
+  private conditionStance: CharacterStance | null = null;
+  private nextPainAt = 0;
+  private conditionKey = "";
   readonly log: string[] = [];
   readonly stats = { frames: 0, posesPublished: 0, events: {} as Record<string, number>, recoveries: 0 };
 
@@ -131,8 +142,52 @@ export class LabPet {
   }
 
   setStance(stance: CharacterStance) {
-    if (this.character.setStance(stance)) this.note(`stance ${stance}`);
+    this.userStance = stance;
+    this.applyStance();
+  }
+
+  /** Condition stance wins; walking needs enough leg mobility. */
+  private applyStance() {
+    let want: CharacterStance = this.conditionStance ?? this.userStance;
+    if (want === "walk" && this.condition.strideScale < 0.3) want = "stand";
+    if (this.character.setStance(want)) this.note(`stance ${want}`);
     this.dirty = true;
+  }
+
+  // ------------------------------------------------------------ isolated body-condition lab (#51)
+
+  setPartCondition(id: PartId, input: ConditionInput) {
+    this.body.setPart(id, input);
+    this.refreshCondition();
+  }
+
+  setAlertness(a: number) {
+    this.alertness = Math.max(0, Math.min(1, a));
+    this.refreshCondition();
+  }
+
+  /** Whole seconds of synthetic recovery (the model caps a call at 300 s). */
+  advanceCondition(seconds: number) {
+    let left = Math.max(0, Math.floor(seconds));
+    while (left > 0) {
+      const n = Math.min(300, left);
+      this.body.advance(n);
+      left -= n;
+    }
+    this.refreshCondition();
+  }
+
+  private refreshCondition() {
+    presentBodyCondition(this.body, this.alertness, this.condition);
+    const c = this.condition;
+    const key = JSON.stringify([c.stance, c.reaction, c.expression, Object.entries(c.parts).sort()]);
+    if (key === this.conditionKey) return;
+    this.conditionKey = key;
+    this.conditionStance = c.stance;
+    this.applyStance();
+    this.appearanceKey = ""; // per-part variants / overlays changed
+    this.dirty = true;
+    this.note(`condition: ${c.stance ?? "-"} ${c.expression ?? "-"} parts ${Object.keys(c.parts).length} mobility ${c.strideScale.toFixed(2)}`);
   }
 
   react(action: CharacterAction) {
@@ -171,6 +226,10 @@ export class LabPet {
     const t = this.o.now() / 1000;
     this.stats.frames++;
     this.gestures.tick(t);
+    if (this.condition.reaction === "pain" && t >= this.nextPainAt && this.character.mode === "posed") {
+      this.nextPainAt = t + 4; // a bounded cadence, never every frame
+      if (this.character.react("pain")) this.note("react pain (condition)");
+    }
     const pub: CharacterPublication = this.character.advance(dt);
     if (pub && pub !== "pose") {
       this.stats.events[pub] = (this.stats.events[pub] ?? 0) + 1;
@@ -193,6 +252,7 @@ export class LabPet {
 
   private currentFace(): FaceName {
     if (this.transientFace) return this.transientFace;
+    if (this.condition.expression) return this.condition.expression;
     const clip = this.character.clip;
     if (clip === "sleep") return "sleep";
     if (clip === "incapacitated") return "hurt";
@@ -211,7 +271,7 @@ export class LabPet {
     this.publisher.setTransforms(patches);
     this.stats.posesPublished++;
     const face = this.currentFace();
-    const key = `${face}|${facing}|${this.skin?.id ?? "-"}`;
+    const key = `${face}|${facing}|${this.skin?.id ?? "-"}|${this.conditionKey}`;
     if (key !== this.appearanceKey) {
       this.appearanceKey = key;
       this.publisher.setAppearance(this.specs(face));
@@ -219,7 +279,9 @@ export class LabPet {
   }
 
   private specs(face: FaceName): Record<string, PartSpec> {
-    const art: Readonly<Record<string, PartArt>> = this.skin ? skinArt(this.skin, face, this.model.rig) : FACE_ART[face];
+    const parts = this.condition.parts;
+    const base: Readonly<Record<string, PartArt>> = this.skin ? skinArt(this.skin, face, this.model.rig, undefined, parts) : FACE_ART[face];
+    const art = withConditionOverlays(base, this.model.rig, parts, this.skin);
     const P = this.o.pxPerUnit;
     const tex = (t: TextureRef | undefined) => (t && this.host.hasTexture(t.id) ? t.id : undefined);
     const out: Record<string, PartSpec> = {};

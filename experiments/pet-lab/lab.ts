@@ -11,6 +11,8 @@ import { LabPet } from "./labPet";
 import { GESTURE } from "./gestures";
 import { SkinRegistry } from "../../src/client/skins/registry";
 import type { CharacterAction, CharacterStance } from "../../src/core/experimental/limbs/animation";
+import { PART_IDS, type PartId } from "../../src/core/experimental/limbs";
+import type { ConditionInput } from "../../src/core/experimental/limbs/condition";
 
 const W = 640, H = 340, FLOOR = 300, P = 150;
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -166,6 +168,7 @@ function showStats() {
     `transform batches ${p.transformBatches} applied ${p.transformApplied} coalesced ${p.coalesced} timed-out ${p.timedOut}`,
     `appearance batches ${p.appearanceBatches} applied ${p.appearanceApplied}  textures ${host.textureUse.count} (${(host.textureUse.bytes / 1024).toFixed(0)} KiB)`,
     `touch delivered ${host.stats.delivered} unattributed downs ${host.stats.unattributedDowns} stale downs ${host.stats.staleDowns}`,
+    `condition ${pet.condition.stance ?? "-"} / ${pet.condition.expression ?? "-"}  mobility ${pet.condition.strideScale.toFixed(2)}  marked parts ${Object.entries(pet.condition.parts).map(([k, v]) => `${k}:${v}`).join(" ") || "none"}`,
     `pets ${pet.gestures.stats.pets} grabs ${pet.gestures.stats.grabs} releases ${pet.gestures.stats.releases} cancels ${pet.gestures.stats.cancels} recoveries ${pet.stats.recoveries}`,
     "", ...pet.log.slice(-8),
   ].join("\n");
@@ -186,6 +189,38 @@ $<HTMLButtonElement>("#reload").onclick = () => {
   host = new LabHost(1);
   pet = new LabPet(host, { pxPerUnit: P, floorY: FLOOR, stageWidth: W, hz: Number($<HTMLSelectElement>("#hz").value), now });
 };
+
+// ------------------------------------------------------------ synthetic condition panel (#51, isolated)
+const CHANNELS = ["integrity", "pain", "bleed", "impairment"] as const;
+const partSel = $<HTMLSelectElement>("#part");
+for (const id of PART_IDS) partSel.add(new Option(id, id));
+partSel.value = "leftThigh";
+function syncSliders() {
+  const p = pet.body.readPart(partSel.value as PartId);
+  for (const c of CHANNELS) $<HTMLInputElement>(`#c-${c}`).value = String(p[c]);
+}
+partSel.onchange = syncSliders;
+for (const c of CHANNELS)
+  $<HTMLInputElement>(`#c-${c}`).oninput = (e) =>
+    pet.setPartCondition(partSel.value as PartId, { [c]: Number((e.target as HTMLInputElement).value) } as ConditionInput);
+$<HTMLInputElement>("#alert").oninput = (e) => pet.setAlertness(Number((e.target as HTMLInputElement).value));
+$<HTMLButtonElement>("#adv60").onclick = () => (pet.advanceCondition(60), syncSliders());
+$<HTMLButtonElement>("#adv1h").onclick = () => (pet.advanceCondition(3600), syncSliders());
+const LEGS = ["leftThigh", "rightThigh", "leftShin", "rightShin"] as const;
+const HEALTHY: ConditionInput = { integrity: 1, pain: 0, bleed: 0, impairment: 0 };
+function applyPreset(name: string) {
+  for (const id of PART_IDS) pet.body.setPart(id, HEALTHY);
+  let alert = 1;
+  if (name === "legs") for (const id of LEGS) pet.body.setPart(id, { integrity: 0.4, pain: 0.6, impairment: 0.7 });
+  if (name === "arm") pet.body.setPart("leftForearm", { integrity: 0.6, pain: 0.4, bleed: 0.5 });
+  if (name === "tired") alert = 0.25;
+  if (name === "collapse") alert = 0.05;
+  $<HTMLInputElement>("#alert").value = String(alert);
+  pet.setAlertness(alert); // also refreshes the presentation
+  syncSliders();
+}
+$<HTMLSelectElement>("#preset").onchange = (e) => applyPreset((e.target as HTMLSelectElement).value);
+syncSliders();
 
 // ------------------------------------------------------------ self-test (real DOM PointerEvents, virtual clock)
 async function runSelfTest() {
@@ -310,6 +345,34 @@ async function runSelfTest() {
   verify(pet.gestures.state === "idle", "the cancelled pointer is no longer delivered");
   await frames(90);
   verify(pet.publisher.stats.mounts === 2 && host.liveMounts === 1 && stage.querySelectorAll(".part").length === 16, "one fresh mount on the new root, seeded with the latest state");
+
+  // Isolated synthetic condition (#51): posture, expression, mobility, pain, per-part art, recovery.
+  pet.setSkin(skins.get("patchwork"));
+  pet.setStance("walk");
+  await frames(30);
+  const healthyThigh = JSON.stringify(host.renderState()[0].specs.get("leftThigh"));
+  applyPreset("legs");
+  await frames(60);
+  verify(pet.character.clip === "exhausted" || pet.character.clip === "pain", "injured legs: the walk gives way to an exhausted posture");
+  verify(pet.condition.expression === "hurt" && pet.log.includes("react pain (condition)"), "pain shows as a hurt face and a pain reaction");
+  const thigh = host.renderState()[0].specs.get("leftThigh")!;
+  verify(JSON.stringify(thigh) !== healthyThigh, "injured parts change art (authored variant or overlay)");
+  await snap("condition legs");
+  applyPreset("arm");
+  await frames(30);
+  verify(host.renderState()[0].specs.get("leftForearm")!.details.some((d) => d.color === 0xffb3262e), "a bleeding arm shows a stained bandage");
+  await snap("condition arm");
+  applyPreset("collapse");
+  await frames(60);
+  verify(pet.character.clip === "incapacitated", "very low alertness collapses the pet");
+  await snap("condition collapsed");
+  applyPreset("legs");
+  pet.setAlertness(1);
+  pet.advanceCondition(3 * 3600);
+  await frames(150);
+  verify(pet.condition.stance === null && Object.keys(pet.condition.parts).length === 0 && pet.character.clip === "walk", "synthetic recovery returns to the user's walk");
+  verify(pet.publisher.stats.mounts === 2, "condition changes are appearance/transform batches (no extra mount)");
+  await snap("condition recovered");
   out.dataset.status = "passed";
   out.textContent = `Passed ${checks.length} browser checks:\n- ${checks.join("\n- ")}`;
   (window as unknown as { __snaps: string[] }).__snaps = snaps;
