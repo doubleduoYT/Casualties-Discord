@@ -39,3 +39,18 @@ The solver now computes sine and cosine once per body within each constraint axi
 A fresh uninstrumented optimized run measured 0.4089 ms/substep median batch average, 0.4524 ms/substep p95 batch average and 1.8097 ms per four-step update at that batch. In three additional interleaved baseline/optimized runs on the shared Linux x64 host while tests were running, median-batch averages ranged 0.371–0.482 baseline and 0.351–0.384 optimized. Their p95-batch averages ranged 0.541–0.733 baseline and 0.572–0.799 optimized. The tails overlap and do not establish a p95 improvement. Android timings and memory targets remain unverified.
 
 A temporary standalone QuickJS differential harness compared the merged and optimized solvers across all 45 launch cases. Every output pose and velocity element (including signed zero), residual, mode, settlement, reset count and recovery handoff matched at each of 8,559 ticks. The committed replay sweep also validates settled poses and equivalent time partitions. The existing explicit airborne timeout test remains active.
+
+### Optional side walls
+
+Pass `boundsX: [min, max]` in absolute model units to constrain drag,
+ragdoll, and recovery. The caller supplies the screen-to-model mapping.
+The walls contain the rotated boxes for every part. Projection translates
+the entire pose to preserve joint geometry, removes outward velocity, and
+damps vertical movement on contact. A wall does not count as floor support.
+If an intermediate pose becomes wider than the span, the solver reports
+`numerical-reset` and restores a wall-contained standing pose. A span that
+cannot fit the standing pose is rejected when constructing the solver.
+Caller-authored poses outside configured walls are rejected without changing
+state. Omit `boundsX` to keep free horizontal motion.
+
+Wall projection and posed validation reuse a solver-owned offset pair. Callers can also provide a reusable pair to `horizontalOffsetRange`, or receive a separate result when no pair is supplied. Standalone QuickJS differential testing against `f234f5f` matched each pose, velocity, residual and transition across 689 ticks, with and without walls. This verifies fixture equivalence and avoids transient arrays without establishing a wall-clock performance gain.

@@ -210,3 +210,128 @@ test("late dispatch for an expired sequence cannot apply or acknowledge its repl
   assert.deepEqual(hand(host, owner, handle), { translateX: 2 });
   assert.equal(host.dispatch(owner, handle, 2), false);
 });
+
+
+// Transport-phase tests model lost acknowledgments, not actual JNI behavior.
+test("submission and native application do not acknowledge until the matching receipt", async () => {
+  const { host, owner, handle } = setup();
+  const request = host.enqueue(owner, handle, batch(handle, 1));
+  let result;
+  request.application.then(value => { result = value; });
+  assert.equal(host.acknowledge(owner, handle, 1), false);
+  assert.equal(host.submit(owner, handle, 1), true);
+  assert.deepEqual(hand(host, owner, handle), {});
+  assert.equal(host.applySubmitted(owner, handle, 2), false);
+  assert.equal(host.applySubmitted(owner, handle, 1), true);
+  assert.deepEqual(hand(host, owner, handle), { translateX: 1 });
+  await Promise.resolve();
+  assert.equal(result, undefined);
+  assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "busy");
+  assert.equal(host.acknowledge(owner, handle, 2), false);
+  assert.equal(host.acknowledge(owner, handle, 1), true);
+  assert.equal(await request.application, "applied");
+  assert.equal(host.acknowledge(owner, handle, 1), false);
+});
+
+test("lost completion after submission or application quarantines until authoritative cleanup", async () => {
+  for (const applied of [false, true]) {
+    const { host, owner, handle } = setup();
+    const request = host.enqueue(owner, handle, batch(handle, 1));
+    assert.equal(host.submit(owner, handle, 1), true);
+    if (applied) assert.equal(host.applySubmitted(owner, handle, 1), true);
+    host.advanceClock(8);
+    assert.equal(await request.application, "unknown");
+    assert.equal(host.snapshot(owner, handle), null);
+    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "quarantined");
+    assert.equal(host.applySubmitted(owner, handle, 1), false);
+    assert.equal(host.acknowledge(owner, handle, 1), false);
+    const others = Array.from({ length: 7 }, () => host.mount(owner, ["hand"]));
+    assert.ok(others.every(Boolean));
+    assert.equal(host.mount(owner, ["hand"]), null);
+    host.remove(owner, handle);
+    const fresh = host.mount(owner, ["hand"]);
+    assert.ok(fresh);
+    assert.notEqual(fresh.generation, handle.generation);
+    const next = host.enqueue(owner, fresh, batch(fresh, 1));
+    assert.equal(host.acknowledge(owner, handle, 1), false);
+    assert.equal(host.dispatch(owner, fresh, 1), true);
+    assert.equal(await next.application, "applied");
+    assert.deepEqual(hand(host, owner, fresh), { translateX: 1 });
+  }
+});
+
+test("root reuse, remove and unload revoke submitted work before delayed native application", async () => {
+  for (const reason of ["root", "remove", "unload"]) {
+    const { host, owner, handle } = setup();
+    const request = host.enqueue(owner, handle, batch(handle, 1));
+    assert.equal(host.submit(owner, handle, 1), true);
+    if (reason === "root") host.replaceRoot(1);
+    if (reason === "remove") host.remove(owner, handle);
+    if (reason === "unload") host.unload(owner);
+    assert.equal(await request.application, reason === "root" ? "stale" : "closed");
+    const nextOwner = reason === "unload" ? host.connect() : owner;
+    const next = host.mount(nextOwner, ["hand"]);
+    assert.ok(next);
+    assert.equal(host.applySubmitted(owner, handle, 1), false);
+    assert.equal(host.acknowledge(owner, handle, 1), false);
+    assert.deepEqual(hand(host, nextOwner, next), {});
+  }
+});
+
+test("ambiguous submitted failure isolates the affected mount and rejects late work", async () => {
+  const { host, owner, handle } = setup();
+  const other = host.connect(), sibling = host.mount(other, ["hand"]);
+  const request = host.enqueue(owner, handle, batch(handle, 1));
+  assert.equal(host.failSubmitted(owner, handle, 1), false);
+  assert.equal(host.submit(owner, handle, 1), true);
+  assert.equal(host.failSubmitted(other, handle, 1), false);
+  assert.equal(host.failSubmitted(owner, handle, 2), false);
+  assert.equal(host.failSubmitted(owner, handle, 1), true);
+  assert.equal(await request.application, "unknown");
+  assert.equal(host.failSubmitted(owner, handle, 1), false);
+  assert.equal(host.applySubmitted(owner, handle, 1), false);
+  assert.equal(host.acknowledge(owner, handle, 1), false);
+  const healthy = host.enqueue(other, sibling, batch(sibling, 1));
+  assert.equal(host.dispatch(other, sibling, 1), true);
+  assert.equal(await healthy.application, "applied");
+  assert.deepEqual(hand(host, other, sibling), { translateX: 1 });
+});
+
+
+test("missing or malformed dispatch identity is rejected without throwing", async () => {
+  const { host, owner, handle } = setup();
+  for (const sequence of [undefined, null, NaN, Infinity, "1", 0]) {
+    for (const action of ["dispatch", "submit", "applySubmitted", "acknowledge", "failSubmitted"]) {
+      assert.equal(host[action](owner, handle, sequence), false);
+    }
+  }
+  const request = host.enqueue(owner, handle, batch(handle, 1));
+  assert.equal(host.dispatch(owner, handle, undefined), false);
+  assert.equal(host.dispatch(owner, handle, 1), true);
+  assert.equal(await request.application, "applied");
+});
+
+
+test("quarantine is owner-visible until cleanup and repeated cleanup restores capacity", async () => {
+  const { host, owner, handle: initial } = setup();
+  const foreign = host.connect();
+  host.remove(owner, initial);
+  for (let i = 0; i < 32; i++) {
+    const handle = host.mount(owner, ["hand"]);
+    assert.ok(handle);
+    const request = host.enqueue(owner, handle, batch(handle, 1));
+    assert.equal(host.submit(owner, handle, 1), true);
+    if (i % 2) assert.equal(host.applySubmitted(owner, handle, 1), true);
+    host.advanceClock(8);
+    assert.equal(await request.application, "unknown");
+    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "quarantined");
+    assert.equal(host.enqueue(foreign, handle, batch(handle, 2)).status, "closed");
+    assert.equal(host.snapshot(owner, handle), null);
+    host.remove(owner, handle);
+    host.remove(owner, handle);
+    assert.equal(host.enqueue(owner, handle, batch(handle, 2)).status, "closed");
+  }
+  const all = Array.from({ length: 8 }, () => host.mount(owner, ["hand"]));
+  assert.ok(all.every(Boolean));
+  assert.equal(host.mount(owner, ["hand"]), null);
+});
