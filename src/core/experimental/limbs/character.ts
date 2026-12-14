@@ -111,6 +111,11 @@ export class ArticulatedCharacter {
     this.pending ||= cancelled;
     return cancelled;
   }
+  /** Clear elapsed-time carry at a host lifecycle boundary. */
+  clearClock(): void {
+    this.interaction.clearClock();
+    this.interval = this.sampleAge = 0;
+  }
   launch(velocity: RootVelocity): boolean { return this.interaction.launch(velocity); }
   releaseGrab(seconds: number): boolean { return this.interaction.releaseGrab(seconds); }
   recover(afterTimeout = false): boolean { return this.interaction.recover(afterTimeout); }
