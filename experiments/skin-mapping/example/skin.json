@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "textures": [
+    {
+      "path": "teal.png",
+      "pixelWidth": 8,
+      "pixelHeight": 8,
+      "byteLength": 112
+    }
+  ],
+  "parts": {
+    "lowerTorso": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.17,
+          "height": 0.16,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "upperTorso": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.21,
+          "height": 0.22,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "head": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.16,
+          "height": 0.18,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "tail": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.22,
+          "height": 0.045,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "leftUpperArm": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.055,
+          "height": 0.135,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "leftForearm": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.048,
+          "height": 0.125,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "rightUpperArm": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.055,
+          "height": 0.135,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "rightForearm": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.048,
+          "height": 0.125,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "leftThigh": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.082,
+          "height": 0.2,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "leftShin": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.058,
+          "height": 0.19,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "leftFoot": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.105,
+          "height": 0.05,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "rightThigh": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.082,
+          "height": 0.2,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "rightShin": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.058,
+          "height": 0.19,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "rightFoot": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.105,
+          "height": 0.05,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "leftHand": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.052,
+          "height": 0.065,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    },
+    "rightHand": {
+      "base": {
+        "right": {
+          "texture": "teal.png",
+          "width": 0.052,
+          "height": 0.065,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    }
+  }
+}
