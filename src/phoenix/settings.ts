@@ -34,6 +34,7 @@ export interface SettingsHandlers {
   resetPosition(): void;
   discardSave(): void;
   rendererDiagnostic(): void;
+  gestureDiagnostic(): void;
   onRenderMode(v: string): void;
   onPlacement(v: string): void;
 }
@@ -111,6 +112,7 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       onChange: h.onPlacement,
     },
     rendererDiagnostic: { type: "button", title: t("settings.rendererDiag"), description: t("settings.rendererDiag.desc"), onPress: h.rendererDiagnostic },
+    gestureDiagnostic: { type: "button", title: t("settings.gestureDiag"), description: t("settings.gestureDiag.desc"), onPress: h.gestureDiagnostic },
   };
 }
 

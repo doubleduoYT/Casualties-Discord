@@ -18,6 +18,7 @@ import { PALETTE_IDS } from "../client/sprites/palettes";
 import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
+import { formatGestureDiag, startGestureDiagnostic, type GestureDiagReport, type GestureDiagRun } from "./gestureDiagnostic";
 import { PhoenixRenderer } from "./renderer";
 import { StaticPetView } from "./staticPet";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
@@ -45,6 +46,8 @@ export interface PluginHandle {
     attachedEvents: string[];
     /** Last renderer diagnostic report (CLIENT-003), if one ran. */
     lastDiag: DiagReport | null;
+    /** Last gesture delivery diagnostic report, if one ran. */
+    lastGestureDiag: GestureDiagReport | null;
   };
 }
 
@@ -58,6 +61,8 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   let diagRunning = false;
   let diagRun: DiagRun | null = null;
   let lastDiag: DiagReport | null = null;
+  let gdiagRun: GestureDiagRun | null = null;
+  let lastGestureDiag: GestureDiagReport | null = null;
 
   // ---------------------------------------------------------- simulation
   // The core (or, until INT-001, the mock) owns all gameplay state. The
@@ -120,6 +125,27 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
           const summary = formatDiag(r);
           px.log.info("[device-validation] renderer-diag", summary, ...r.errors);
           if (!stopped) px.ui.toast(i18n.t("diag.result", { summary }));
+        });
+      },
+      gestureDiagnostic: () => {
+        if (diagRunning || stopped) {
+          if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
+          return;
+        }
+        diagRunning = true;
+        px.ui.toast(i18n.t("diag.gesture.idle"));
+        gdiagRun = startGestureDiagnostic(px, {
+          idPrefix,
+          isStopped: () => stopped,
+          onActive: () => px.ui.toast(i18n.t("diag.gesture.active")),
+        });
+        void gdiagRun.done.then((r) => {
+          diagRunning = false;
+          gdiagRun = null;
+          lastGestureDiag = r;
+          const summary = formatGestureDiag(r);
+          px.log.info("[device-validation] gesture-diag", summary, ...r.errors);
+          if (!stopped) px.ui.toast(i18n.t("diag.gesture.result", { summary }));
         });
       },
     }),
@@ -376,6 +402,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
     }
     menus?.closePage();
     diagRun?.cancel(); // synchronous: pending promises may never run after unload
+    gdiagRun?.cancel();
     for (const r of removers) {
       try {
         r();
@@ -409,6 +436,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       ready,
       get lastDiag() {
         return lastDiag;
+      },
+      get lastGestureDiag() {
+        return lastGestureDiag;
       },
       get frames() {
         return frames;

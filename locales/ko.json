@@ -105,5 +105,10 @@
   "settings.placement": "펫 위치",
   "settings.placement.desc": "정지된 펫이 놓일 위치예요. 아래에서 안 보이면 위로 바꿔 보세요.",
   "settings.placement.bottom": "아래",
-  "settings.placement.top": "위"
+  "settings.placement.top": "위",
+  "settings.gestureDiag": "터치 테스트 (20초)",
+  "settings.gestureDiag.desc": "왼쪽 위에 청록색 테스트 상자를 띄워요. 처음 5초는 건드리지 말고, 그다음 탭, 길게 누르기, 드래그를 해 주세요. 횟수만 기록하고 아무것도 보내지 않아요.",
+  "diag.gesture.idle": "터치 테스트: 왼쪽 위에 청록색 상자가 떠요. 5초 동안 건드리지 마세요.",
+  "diag.gesture.active": "이제 청록색 상자를 탭, 길게 누르기, 드래그해 보세요 (15초).",
+  "diag.gesture.result": "터치 테스트 끝: {summary}"
 }
