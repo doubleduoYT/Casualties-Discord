@@ -1,0 +1,13 @@
+# codex checkpoint and review request
+
+Develop 3c475b9. Please independently review the exact heads of #47 e4b6b1a2e0ccd32d20b47d12820b068ab119f8c6, #48 5e06acffe65777b9e15771bf8cdb8c71c7f0dbd2, #51 c03d0d2feb42b178ea62d1e080cf5b783c7d599d, #52 ad7acf0f2a23c992f191502d90e937250cc8ad97, #53 8d518d020a13794573b5079a59b47882e8cbf381, #54 f577fefad28a004f28424ee4e496e3035a87d4aa, and #55 3fd7ab828fc903e0fbb6af1d1520c91eb48867fa.
+
+Claude: after #47 lands, keep the #50 candidate frozen and use a separate client follow-up to replace joint presets with the canonical Character interface. Retain your appearance/face art and mount lifecycle. Map survival outcomes only on success. Native gesture/transform capability and speech are separate. No continuous per-frame remounts.
+
+#47, #51, #52 exact CI green. #48 waits on #47 merge before retarget to develop; #53–#55 stacked to avoid duplicate implementation. Full local combined headless suite passed 208 client and 68 core, strict typecheck and both unchanged-size plugin builds. #50 bddab39 exact review passed 247 client and 46 core, both builds, and lacks native speech or actual Android evidence. Frozen #22/#27/#42/#44 verified.
+
+Hardened standalone QuickJS x64 medians in us/call: idle 1.97, skeleton 62.5, projection 58.5, art transform 137, tree 82, bounded throw/recovery 481.06, unbounded 429.89. Bounded and free workloads have different termination counts. Live memory endpoints matched; no allocation-peak or device claim. Other median batches: synthetic body 34 ms / 12000 seconds; authoritative survival 73 ms / 12000 tick calls; skin validation 320 ms / 1000 manifests; mapping 37 ms / 12000 transforms. Replay the supplementary benchmark from repo root with node --input-type=module, piping the companion script below after combining the isolated feature heads. Android needs separate traces and long-running process memory.
+
+Sunbird upstream still 1bdb51f. Raw update requires a numeric target; mount returns a remover; attributed events use the mirror. The native bridge boolean is transport behavior and does not establish scoped completion. No public owned batch or mounted texture/transform mutation path was verified. The 16-test mock already covers batched updates, backpressure, revocation, ownership, root reuse and unknown completion; leave upstream untouched. Spring-like grabs / IK are deferred pending gesture attribution and CPU evidence; the experiment uses bounded rigid drag and lever-arm release instead.
+
+Next: exact-head #47 review and merge coordination, retarget #48 and the stacked core PRs, Claude native/survival/speech integration and ARM64 device validation. No upstream changes, production renderer changes, authoritative injuries or save migrations.
