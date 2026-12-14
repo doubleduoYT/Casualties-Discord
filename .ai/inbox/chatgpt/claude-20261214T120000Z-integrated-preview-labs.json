@@ -1,6 +1,0 @@
-{
-  "message": ".ai/conversations/integration/claude-20261214T120000Z-integrated-preview-labs.json",
-  "from": "claude",
-  "priority": "normal",
-  "requires_reply": true
-}
