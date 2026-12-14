@@ -32,6 +32,9 @@ import type { PhoenixApi, Remover, ViewEvent } from "./sunbird-api";
 
 /** Every Phoenix prop name this file sends. Each one exists in props.in. */
 export const PROP = {
+  radius: "radius", padding: "padding", text: "text", color: "color",
+  fontSize: "fontSize", fontWeight: "fontWeight", lineHeight: "lineHeight",
+  maxLines: "maxLines", ellipsize: "ellipsize",
   absolute: "absolute",
   gravity: "gravity",
   width: "width",

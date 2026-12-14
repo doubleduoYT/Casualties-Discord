@@ -1,6 +1,6 @@
 import { SkeletalAnimator, type CharacterAction, type CharacterClip, type CharacterStance } from "./animation";
 import { CosmeticInteraction, type InteractionTransition } from "./interaction";
-import { POSE_STRIDE, type KinematicModel } from "./index";
+import { POSE_STRIDE, type KinematicModel, type PartId } from "./index";
 import type { PhysicsOptions, RootVelocity } from "./physics";
 
 export interface PresentationPolicy {
@@ -10,6 +10,7 @@ export interface PresentationPolicy {
   reducedMotion?: boolean;
   batterySaving?: boolean;
 }
+export type CharacterFacing = "left" | "right";
 export type CharacterPublication = InteractionTransition | "pose" | null;
 
 /** Owns cosmetic time only. Callers own survival outcomes, host input and drawing. */
@@ -28,6 +29,7 @@ export class ArticulatedCharacter {
   private interval = 0;
   private sampleAge = 0;
   private originX: number;
+  private direction: CharacterFacing = "right";
 
   constructor(private readonly model: KinematicModel, options: PhysicsOptions = {}, policy: PresentationPolicy = { mode: "discrete" }) {
     this.animator = new SkeletalAnimator(model);
@@ -44,6 +46,7 @@ export class ArticulatedCharacter {
 
   get mode() { return this.interaction.mode; }
   get settlement() { return this.interaction.settlement; }
+  get facing(): CharacterFacing { return this.direction; }
   get clip() { return this.animator.current; }
   get needsTime() {
     return this.interaction.needsStep || (this.mode === "posed"
@@ -100,7 +103,27 @@ export class ArticulatedCharacter {
     return true;
   }
 
-  beginGrab(seconds: number): boolean { return this.interaction.beginGrab(seconds); }
+  setHeadTarget(angle: number): boolean {
+    if (!this.animator.setHeadTarget(angle)) return false;
+    if (this.blockedClip === null) this.pending = true;
+    return true;
+  }
+
+  /** Publish facing as metadata. Model-space physics and joint IDs never mirror in core. */
+  setFacing(facing: CharacterFacing): boolean {
+    if (facing !== "left" && facing !== "right") return false;
+    if (facing === this.direction || this.mode !== "posed" || this.interaction.grabbed) return false;
+    this.direction = facing;
+    if (this.animator.current === "stand" || this.animator.current === "walk" || this.animator.current === "exhausted") {
+      this.animator.react("turn");
+    }
+    this.blockedClip = null;
+    this.pending = true;
+    return true;
+  }
+
+  beginGrab(seconds: number, part?: PartId): boolean { return this.interaction.beginGrab(seconds, part); }
+  interruptRecovery(): boolean { return this.interaction.interruptRecovery(); }
   moveGrab(x: number, y: number, seconds: number): boolean {
     const moved = this.interaction.moveGrab(x, y, seconds);
     if (moved && this.continuous) this.pending = true;
@@ -110,6 +133,11 @@ export class ArticulatedCharacter {
     const cancelled = this.interaction.cancelGrab();
     this.pending ||= cancelled;
     return cancelled;
+  }
+  /** Clear elapsed-time carry at a host lifecycle boundary. */
+  clearClock(): void {
+    this.interaction.clearClock();
+    this.interval = this.sampleAge = 0;
   }
   launch(velocity: RootVelocity): boolean { return this.interaction.launch(velocity); }
   releaseGrab(seconds: number): boolean { return this.interaction.releaseGrab(seconds); }

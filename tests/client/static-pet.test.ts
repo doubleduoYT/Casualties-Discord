@@ -369,6 +369,89 @@ describe("StaticPetView lifecycle (codex review on PR #20, ChatGPT acceptance)",
     expect(s.view.isMounted).toBe(true);
   });
 
+  it("fail-closed replacement: the old tree is removed before the new one is mounted", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const real = s.fake.px.ui.mount!;
+    const calls: string[] = [];
+    s.fake.px.ui.mount = ((p: number | "root", n: never) => {
+      calls.push("mount");
+      const r = real(p, n);
+      return () => {
+        calls.push("remove");
+        r();
+      };
+    }) as typeof real;
+    s.sim.dispatch({ type: "rest" });
+    s.advance(1500);
+    s.sim.dispatch({ type: "wake" } as never);
+    s.view.react("eat");
+    s.advance(1500);
+    expect(calls).toEqual(["mount", "remove", "mount"]);
+  });
+
+  it("fail-closed replacement: while an old remover keeps throwing, no second tree is ever mounted", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const real = s.fake.px.ui.mount!;
+    let failing = 2;
+    let mounts = 0;
+    s.fake.px.ui.mount = ((p: number | "root", n: never) => {
+      mounts++;
+      const r = real(p, n);
+      return () => {
+        if (failing > 0) {
+          failing--;
+          throw new Error("remove failed");
+        }
+        r();
+      };
+    }) as typeof real;
+    s.view.setConfig({ size: 80 });
+    s.advance(1500); // mount A (its remover will throw twice)
+    expect(mounts).toBe(1);
+    s.view.setConfig({ size: 90 }); // new key: replacement needed
+    s.advance(1500); // remove A throws -> retired; nothing new mounted
+    expect(s.view.retiredCount).toBe(1);
+    expect(mounts).toBe(1);
+    expect(s.view.hasPendingReplacement).toBe(true);
+    s.advance(1500); // retry throws again: still blocked
+    expect(mounts).toBe(1);
+    expect(s.view.stats.blockedByRemoval).toBeGreaterThan(0);
+    s.advance(1500); // third attempt succeeds -> now the replacement mounts
+    expect(s.view.retiredCount).toBe(0);
+    expect(mounts).toBe(2);
+    expect(s.view.isHalted).toBe(false);
+    expect(s.fake.mountedNodes().filter((n) => n.props.accessibilityId === "cdx.t.static.pet")).toHaveLength(1);
+  });
+
+  it("fail-closed: a dropped remover halts the view; it never mounts again, even on state or root changes", () => {
+    const s = setup();
+    s.fake.flushMounts();
+    const real = s.fake.px.ui.mount!;
+    let mounts = 0;
+    s.fake.px.ui.mount = ((p: number | "root", n: never) => {
+      mounts++;
+      real(p, n);
+      return () => {
+        throw new Error("remove failed");
+      };
+    }) as typeof real;
+    s.view.setConfig({ size: 80 });
+    s.advance(1500); // mount A with a permanently failing remover
+    s.view.setConfig({ size: 90 });
+    for (let i = 0; i < 6; i++) s.advance(1500);
+    expect(s.view.stats.droppedRemovers).toBe(1);
+    expect(s.view.isHalted).toBe(true);
+    const before = mounts;
+    s.view.setConfig({ size: 100 });
+    s.fake.replaceRoot(9);
+    for (let i = 0; i < 10; i++) s.advance(2500);
+    expect(mounts).toBe(before);
+    expect(s.fake.logs.some((l) => /stops drawing/.test(l))).toBe(true);
+    expect(() => s.view.dispose()).not.toThrow();
+  });
+
   it("a remover that throws is retried a bounded number of times, then dropped; dispose never throws", () => {
     const s = setup();
     s.fake.flushMounts();
@@ -389,6 +472,10 @@ describe("StaticPetView lifecycle (codex review on PR #20, ChatGPT acceptance)",
     expect(s.view.retiredCount).toBe(0);
     expect(s.view.stats.droppedRemovers).toBe(1);
     expect(throwing).toBe(3);
+    expect(s.view.isHalted).toBe(true); // fail closed: a tree may still linger natively
+    s.view.setConfig({ visible: true });
+    for (let i = 0; i < 5; i++) s.advance(1000);
+    expect(s.view.isMounted).toBe(false);
     expect(() => s.view.dispose()).not.toThrow();
   });
 });

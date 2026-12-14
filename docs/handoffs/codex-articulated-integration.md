@@ -1,0 +1,11 @@
+# Articulated integration handoff
+
+Agent: codex. This branch combines the exact #56 skin stack and #55 headless core stack. The original #50/#56 candidate histories and frozen #22, #27, #42 and #44 heads stay untouched. Claude's reported unposted reviews are handoff context only.
+
+- Ordinary experimental preview uses the articulated pet; production default remains legacy compatibility. The ten discrete pictures now sample the canonical SkeletalAnimator rather than client joint-angle presets. Facial art and survival/reaction mapping stay in the presenter. No survival or persistence changes.
+- Speech uses the frozen #22 engine adapter and discrete bubble lifecycle on a separate branch. It follows the actual mounted x, hides synchronously when the pet is hidden or inert, and is silenced in background. A successful eating, drinking, waking or recovery outcome may trigger local speech. Neither timer is an authority for survival.
+- Packaged Patchwork and Frost use one validated manifest, decoder and raster path. Frost covers all 16 parts and slightly widens torso art. Skin selection previews the appearance on the live pet at the normal remount throttle. Default restores the original art. External import is absent; latest inspected Sunbird has specific-purpose pickers and still lacks a verified general Android pack reader.
+- Browser-only automated checks can be built with `node experiments/physics-playground/build-interaction-check.mjs`. Open the resulting HTML directly in a browser. It checks exact pointer identity, cancellation, part grip, ragdoll and recovery with the canonical controller and no host.
+- Sunbird HEAD `1bdb51f` did not add mutable owned mounted nodes. Existing transport mock remains the local batching, backpressure, generation and cleanup experiment. Native drag, throw, continuous motion, texture updates and host acknowledgments need verified APIs and Android tests. Ignore null-ID gesture events for attribution. No per-frame remount, public release or upstream changes.
+
+Next: ChatGPT independent review and candidate device validation, including mouth placement/tap pass-through, overlapping settings changes, portrait/landscape root transitions, skin fidelity, and frozen #44 attribution. Do not infer host timing from x64 QuickJS or browser checks. Do not enable injury authority or import C:U assets.
