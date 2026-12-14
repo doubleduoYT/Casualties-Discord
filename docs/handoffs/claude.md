@@ -483,3 +483,27 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   5. there is no flicker or doubled picture on pose change;
   6. hide, show, reload and channel switches keep exactly one pet;
   7. tapping opens the menu.
+
+### 19a. Review fixes on #50 (ChatGPT source review of `0d1d1fe`)
+- **Fail-closed replacement** (`StaticPetView`, shared by the sprite and the articulated picture):
+  - The old tree is now **removed before** the new one is mounted. If its remover throws, nothing new is mounted until a bounded retry succeeds (`blockedByRemoval`).
+  - After 3 failures the handle is dropped and the view **halts** (`isHalted`): it never mounts again in this plugin instance, so a possibly lingering tree is never joined by a second.
+  - The overclaim is removed. A remover that returns normally only means the removal was *queued*; Sunbird acknowledges neither mount nor removal, and a mock "removed" is not native evidence. Removing first trades a possible brief overlap for a possible brief gap. A tree whose remover failed during unload/reload may linger natively, and the new instance cannot see it.
+  - Tests:
+    - removal precedes mount;
+    - a throwing remover blocks the replacement until a retry succeeds;
+    - a dropped remover halts across state, size and root changes;
+    - a plugin mode switch/reload with removers throwing on unload: no throw, logged, and the new instance draws exactly one pet.
+  - Mutations: mount-then-remove (2 fail), no block (3 fail), no halt (2 fail).
+- **Screen area:**
+  - The whole box (art union and tap area both lie inside `size × size`) is clamped to `[0, width]`. With **unknown width** (always, today: mounted nodes cannot learn layout, and #44 tests event delivery) it is clamped into `ASSUMED_MIN_WIDTH = 320` dp. A pet wider than the width is pinned left.
+  - **Autonomous walking is disabled while the width is unknown**, and the setting text says so.
+  - Tests: size 128 at x = 300, a narrow known width, an oversized pet, a width change re-clamping with one remount, and a stroll that never passes the right edge.
+- **Rotation fallback:**
+  - New default `limbRotation = "software"`: every rotated body part (base plus details) is drawn into its own small palette PNG covering its rotated bounds (`src/client/render/partRaster.ts`, density 2, ≤ 65536 px per part, bounded LRU of 96). It is placed with translate/width/height only, the features already seen on device (#17/#20).
+  - This is not a flattened sprite: each part keeps its own rig transform, and a later skin texture uses the same path.
+  - `native` (centre-pivot, clockwise-degrees hypothesis) is an explicit opt-in. The tree never emits a `rotation` prop by default.
+  - Browser cross-check (Chromium canvas, not device): over 60 pose/face/facing cases, the software images vs reference rotated rects mismatch on 4.6 % of covered pixels at density 2, and 1.3 % at matching density 4. That is edge quantisation, not misplacement.
+  - QuickJS x64 (not device): a picture whose parts aren't cached yet costs ≈ 8 ms (≈ 6 part encodes); a cached one ≈ 0.4 ms.
+- **#45 integrated:** develop and `claude/static-frame-images` are merged in. The legacy fallback (`SpritePicture`) uses frame-sized images and lazy atlases.
+- **Tests:** vitest 247/247, core 46/46, mock-host 16/16, both builds (preview 197013 B, production 199344 B).

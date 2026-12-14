@@ -27,6 +27,8 @@ export interface SettingsValues {
    */
   readonly renderMode: "static" | "articulated" | "animated";
   readonly placement: "bottom" | "top";
+  /** Articulated renderer: "software" pre-rotates part images (default); "native" uses unverified native rotation. */
+  readonly limbRotation: "software" | "native";
 }
 
 export interface SettingsHandlers {
@@ -105,6 +107,17 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       ],
       default: h.defaultRenderMode ?? "static",
       onChange: h.onRenderMode,
+    },
+    limbRotation: {
+      type: "select",
+      title: t("settings.limbRotation"),
+      description: t("settings.limbRotation.desc"),
+      options: [
+        { value: "software", label: t("settings.limbRotation.software") },
+        { value: "native", label: t("settings.limbRotation.native") },
+      ],
+      default: "software",
+      onChange: h.onPetChange,
     },
     placement: {
       type: "select",

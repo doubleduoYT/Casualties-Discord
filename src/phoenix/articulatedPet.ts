@@ -12,13 +12,15 @@
  * node, so every picture is a still. A stroll step is shown as a single walk
  * pose at the new position, then a stand pose; nothing is tweened.
  *
- * Device status: the tree uses native `rotation` under the centre-pivot,
- * clockwise-degrees hypothesis that the #27/#42 diagnostics test. Until the
- * owner's device evidence confirms it, this renderer is an opt-in,
- * experimental setting and the legacy sprite stays the default.
+ * Rotation: by default rotated parts are SOFTWARE-rotated into small part
+ * images (only image + translate, both seen on device in #17/#20). Native
+ * `rotation` under the centre-pivot, clockwise-degrees hypothesis (#27/#42)
+ * is an opt-in setting until device evidence confirms it. The legacy sprite
+ * stays the production default.
  */
 import { presentPose, type DrawItem, type Facing } from "../client/render/limbPresentation";
 import { articulatedFrame } from "../client/render/limbArt";
+import { PartRasterCache } from "../client/render/partRaster";
 import { ArticulatedPoseLibrary, articulatedPoseFor, FACE_ART, type ArticulatedPose } from "../client/render/articulatedPoses";
 import { articulatedTree, type NativeRotation } from "./articulatedTree";
 import type { PetPicture, PictureContent, PictureContext } from "./staticPet";
@@ -26,13 +28,31 @@ import type { PetPicture, PictureContent, PictureContext } from "./staticPet";
 /** Standing height (points per body unit) relative to the pet size; every pose fits a size × size box. */
 export const ARTICULATED_SCALE = 0.88;
 
+/**
+ * Smallest Android window width (dp) the placement is clamped to while the
+ * real width is unknown. Mounted nodes cannot learn layout today (find/onNode
+ * are blind; #44 tests whether events reach mounted nodes), so this is a
+ * conservative assumption, not a measurement.
+ */
+export const ASSUMED_MIN_WIDTH = 320;
+
 export interface ArticulatedPictureOptions {
   idPrefix: string;
   /** Whether discrete stroll steps are allowed (wander on, reduced motion and battery saver off). */
   strollEnabled?: () => boolean;
+  /**
+   * Verified usable width in points, or null when unknown. Autonomous
+   * movement is DISABLED while it is null (ChatGPT review of #50), and the
+   * character is kept inside ASSUMED_MIN_WIDTH instead.
+   */
+  viewportWidth?: () => number | null;
   random?: () => number;
-  /** Rotation semantics; the device hypothesis under test until #27/#42 evidence. */
-  rotation?: NativeRotation;
+  /**
+   * How rotated parts are drawn. Default "raster" (software rotation: part
+   * images + translate only). "centre-cw-degrees" uses native rotation under
+   * the #27/#42 hypothesis and is opt-in until device evidence confirms it.
+   */
+  rotation?: () => NativeRotation;
 }
 
 export const STROLL = Object.freeze({
@@ -49,6 +69,8 @@ export const STROLL = Object.freeze({
 export class ArticulatedPicture implements PetPicture {
   readonly id = "articulated.pet";
   readonly poses = new ArticulatedPoseLibrary();
+  /** Bounded cache of software-rotated part images (raster mode only). */
+  readonly raster = new PartRasterCache();
   private facing: Facing = "right";
   /** Stroll offset from the configured x, in pet sizes (so a size change keeps the relative place). */
   private offset = 0;
@@ -71,7 +93,7 @@ export class ArticulatedPicture implements PetPicture {
 
   advance(now: number, { presentation: p, reaction }: PictureContext): void {
     this.lastNow = now;
-    const allowed = (this.o.strollEnabled?.() ?? false) && p.canWalk && reaction === null;
+    const allowed = (this.o.strollEnabled?.() ?? false) && this.knownWidth() !== null && p.canWalk && reaction === null;
     if (!allowed) {
       this.walkingUntil = 0;
       this.nextStepAt = null; // restart the gap when strolling is allowed again
@@ -97,7 +119,7 @@ export class ArticulatedPicture implements PetPicture {
 
   key(ctx: PictureContext): string {
     const s = this.pose(ctx);
-    return ["art", s.pose, s.face, s.opacity, this.facing, Math.round(this.dx(ctx.cfg.size, ctx.cfg.x))].join("|");
+    return ["art", s.pose, s.face, s.opacity, this.facing, Math.round(this.dx(ctx.cfg.size, ctx.cfg.x)), this.rotation()].join("|");
   }
 
   render(ctx: PictureContext): PictureContent {
@@ -112,7 +134,7 @@ export class ArticulatedPicture implements PetPicture {
       height: size,
       opacity: s.opacity,
       dx: this.dx(size, ctx.cfg.x),
-      children: [articulatedTree(frame, { idPrefix: this.o.idPrefix, rotation: this.o.rotation ?? "centre-cw-degrees" })],
+      children: [articulatedTree(frame, { idPrefix: this.o.idPrefix, rotation: this.rotation(), raster: this.raster })],
     };
   }
 
@@ -122,9 +144,25 @@ export class ArticulatedPicture implements PetPicture {
   }
 
 
-  /** Never left of the screen edge. */
+  private rotation(): NativeRotation {
+    const r = this.o.rotation?.() ?? "raster";
+    return r === "centre-cw-degrees" ? r : "raster"; // never "unverified": that refuses most poses
+  }
+
+  private knownWidth(): number | null {
+    const w = this.o.viewportWidth?.() ?? null;
+    return w !== null && Number.isFinite(w) && w > 0 ? w : null;
+  }
+
+  /**
+   * Shift from the configured x so the whole box (art union and tap area,
+   * both inside size × size) stays within [0, width]; width falls back to
+   * ASSUMED_MIN_WIDTH. A pet wider than the width is pinned to the left edge.
+   */
   private dx(size: number, x: number): number {
-    return Math.max(-x, this.offset * size);
+    const width = this.knownWidth() ?? ASSUMED_MIN_WIDTH;
+    const left = Math.max(0, Math.min(width - size, x + this.offset * size));
+    return left - x;
   }
 
   private gap(): number {

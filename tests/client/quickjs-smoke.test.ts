@@ -204,9 +204,9 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     try {
       frames(10);
       expect(run("__stats.errors")).toEqual([]);
-      const images = run(`__nodesProps().filter(function(p){ return p.uri !== undefined; }).length`);
-      if (target === "preview") expect(images).toBe(0);
-      else expect(images).toBe(2);
+      const articulated = run(`__nodesProps().filter(function(p){ return /articulated\\.pet$/.test(String(p.accessibilityId)); }).length`);
+      const sprite = run(`__nodesProps().filter(function(p){ return /static\\.pet$/.test(String(p.accessibilityId)); }).length`);
+      expect([articulated, sprite]).toEqual(target === "preview" ? [1, 0] : [0, 1]);
     } finally {
       vm.dispose();
     }
@@ -234,7 +234,7 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     }
   }, 30_000);
 
-  it("[articulated mode, experimental] mounts one articulated character (no images, verified props only), taps via onPress, cleans up", async () => {
+  it("[articulated mode, experimental] mounts one articulated character (software rotation: no rotation prop, verified props only), taps via onPress, cleans up", async () => {
     const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated" });
     try {
       frames(40);
@@ -244,8 +244,8 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
       expect(nodes).toBeGreaterThan(18); // container + limbs container + 16 parts + details
       expect(nodes).toBeLessThanOrEqual(36);
       expect(run("__stats.updates")).toBe(0);
-      expect(run(`__nodesProps().filter(function(p){ return p.uri !== undefined; }).length`)).toBe(0);
-      expect(run(`__nodesProps().filter(function(p){ return typeof p.rotation === "number"; }).length`)).toBeGreaterThan(0);
+      expect(run(`__nodesProps().filter(function(p){ return p.rotation !== undefined; }).length`)).toBe(0);
+      expect(run(`__nodesProps().filter(function(p){ return /articulated\\.pet$/.test(String(p.accessibilityId)); }).length`)).toBe(1);
       expect(run(`__press("cdx.")`)).toBe(1);
       pump();
       expect(run("__chooseCalls")).toBe(1);

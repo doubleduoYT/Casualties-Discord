@@ -180,7 +180,14 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider, option
       // Exactly one picture per view: the legacy sprite, or (experimental) the
       // articulated character. Both share the verified discrete lifecycle.
       const picture = renderMode === "articulated"
-        ? new ArticulatedPicture({ idPrefix, strollEnabled: () => !!settings.wander && !settings.reducedMotion && !settings.batterySaver })
+        ? new ArticulatedPicture({
+            idPrefix,
+            strollEnabled: () => !!settings.wander && !settings.reducedMotion && !settings.batterySaver,
+            // No verified way to measure the window from mounted nodes yet, so
+            // autonomous walking stays off and placement uses a safe width.
+            viewportWidth: () => null,
+            rotation: () => (settings.limbRotation === "native" ? "centre-cw-degrees" : "raster"),
+          })
         : undefined;
       staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main"), picture }, staticConfig());
       px.log.info(`[device-validation] pet render mode: ${renderMode}${picture ? " (experimental, discrete stills)" : ""}`);

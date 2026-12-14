@@ -158,11 +158,21 @@ interface ActiveMount {
  *    later root, even the same id, mounts again;
  *  - a root change marks a replacement that stays pending across throttled
  *    ticks until it is mounted;
- *  - removers that throw are retried a bounded number of times, then dropped
- *    with a log line; ui.mount failures back off and stop after a bound.
- * Sunbird queues mount and removal as separate worker jobs and acknowledges
- * neither, so a replacement is neither atomic nor guaranteed gap-free; the
- * generation guard covers the overlap.
+ *  - FAIL-CLOSED replacement (ChatGPT review of #50 at 0d1d1fe): the old tree
+ *    is removed BEFORE the new one is mounted. If its remover throws, nothing
+ *    new is mounted until a bounded retry succeeds. If it fails
+ *    MAX_REMOVE_ATTEMPTS times, the handle is dropped and the view HALTS: it
+ *    never mounts again in this plugin instance, so at most one possibly
+ *    lingering tree can exist, and it is never joined by a second.
+ *  - ui.mount failures back off and stop after a bound.
+ * What the plugin cannot know: Sunbird queues mount and removal as separate
+ * worker jobs and acknowledges neither. A remover that returns normally only
+ * means the removal was queued, not that the native view is gone, so a mock
+ * "removed" is not evidence of native removal. Removing first trades a
+ * possible brief overlap for a possible brief gap. A tree whose remover was
+ * dropped (or failed during dispose/unload) may linger natively; a reloaded
+ * plugin instance cannot see or remove it. The generation guard keeps every
+ * old tree's taps inert.
  */
 export class StaticPetView {
   private cfg: StaticPetConfig;
@@ -171,6 +181,8 @@ export class StaticPetView {
   /** A replacement that must happen even if the key is unchanged (root changed). */
   private forceRemount = false;
   private retired: { remover: Remover; attempts: number }[] = [];
+  /** A remover was dropped: a tree may linger natively, so never mount again. */
+  private halted = false;
   private reaction: StaticReaction = null;
   private reactionUntil = 0;
   private nextRootPoll = 0;
@@ -184,7 +196,7 @@ export class StaticPetView {
   private readonly throttle: RemountThrottle;
   private readonly picture: PetPicture;
   /** Counters for tests and device logs. */
-  readonly stats = { mounts: 0, unmounts: 0, throttled: 0, rootWaits: 0, rootChanges: 0, rootLosses: 0, taps: 0, staleTaps: 0, errors: 0, mountFailures: 0, droppedRemovers: 0 };
+  readonly stats = { mounts: 0, unmounts: 0, throttled: 0, rootWaits: 0, rootChanges: 0, rootLosses: 0, taps: 0, staleTaps: 0, errors: 0, mountFailures: 0, droppedRemovers: 0, blockedByRemoval: 0 };
 
   constructor(
     private readonly px: PhoenixApi,
@@ -226,6 +238,11 @@ export class StaticPetView {
 
   get hasPendingReplacement(): boolean {
     return this.forceRemount || (this.desiredKey() !== null && this.desiredKey() !== this.currentKey);
+  }
+
+  /** True after a remover was dropped; the view then never mounts again (fail closed). */
+  get isHalted(): boolean {
+    return this.halted;
   }
 
   /** Removers that threw and are waiting for a bounded retry. */
@@ -294,6 +311,11 @@ export class StaticPetView {
     if (!keyChanged && !this.forceRemount) return;
     if (this.failedKey === key && this.mountFailures >= MAX_MOUNT_FAILURES) return;
 
+    // Fail closed: no new tree while an old one may still be on screen.
+    if (this.halted || this.retired.length > 0) {
+      this.stats.blockedByRemoval++;
+      return; // stays pending; retried after drainRetired succeeds
+    }
     if (!this.throttle.allowed(now)) {
       this.stats.throttled++;
       return; // forceRemount / the key difference keep it pending for a later tick
@@ -405,7 +427,13 @@ export class StaticPetView {
 
   private mount(key: string, parent: number | "alias", now: number) {
     const old = this.active;
-    this.active = null; // old generation is inert before the new mount is queued
+    this.active = null; // old generation is inert before anything else happens
+    // Remove first. If that throws, the old tree may still be visible: do not
+    // add a second one. The replacement stays pending until removal succeeds.
+    if (old && !this.remove(old.remover)) {
+      this.forceRemount = true;
+      return;
+    }
     const gen = this.nextGen++;
     let remover: Remover;
     try {
@@ -417,7 +445,6 @@ export class StaticPetView {
       this.failedKey = key;
       this.retryAt = now + Math.min(ROOT_RETRY_MAX_MS, ROOT_RETRY_MIN_MS * 2 ** this.mountFailures);
       this.px.log.error("static pet mount failed", String(err));
-      if (old) this.remove(old.remover); // never leave a stale tree behind
       this.forceRemount = true;
       if (this.mountFailures >= MAX_MOUNT_FAILURES) this.px.log.warn(`static pet: ${MAX_MOUNT_FAILURES} mount failures, waiting for a state change`);
       return;
@@ -427,20 +454,19 @@ export class StaticPetView {
     this.mountFailures = 0;
     this.failedKey = null;
     this.stats.mounts++;
-    // Create, then queue removal of the previous tree. The two worker jobs are
-    // ordered but not atomic; a short overlap or gap is possible and the old
-    // tree's taps are already inert.
-    if (old) this.remove(old.remover);
   }
 
-  private remove(r: Remover) {
+  /** True when the remover returned normally (removal queued; not a native acknowledgement). */
+  private remove(r: Remover): boolean {
     try {
       r();
       this.stats.unmounts++;
+      return true;
     } catch (err) {
       this.stats.errors++;
       this.retired.push({ remover: r, attempts: 1 });
       this.px.log.warn("static pet unmount failed, will retry", String(err));
+      return false;
     }
   }
 
@@ -454,7 +480,8 @@ export class StaticPetView {
       } catch (err) {
         if (r.attempts + 1 >= MAX_REMOVE_ATTEMPTS) {
           this.stats.droppedRemovers++;
-          this.px.log.error(`static pet: remover failed ${MAX_REMOVE_ATTEMPTS} times, dropped`, String(err));
+          this.halted = true;
+          this.px.log.error(`static pet: remover failed ${MAX_REMOVE_ATTEMPTS} times, dropped; the pet stops drawing to avoid a duplicate`, String(err));
         } else keep.push({ remover: r.remover, attempts: r.attempts + 1 });
       }
     }

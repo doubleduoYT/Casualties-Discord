@@ -12,7 +12,7 @@ import { articulatedFrame } from "../../src/client/render/limbArt";
 import { presentPose } from "../../src/client/render/limbPresentation";
 import { SimulationHost } from "../../src/client/sim/simulationHost";
 import { SpriteLibrary } from "../../src/client/sprites/library";
-import { ARTICULATED_SCALE, ArticulatedPicture, STROLL } from "../../src/phoenix/articulatedPet";
+import { ARTICULATED_SCALE, ArticulatedPicture, ASSUMED_MIN_WIDTH, STROLL } from "../../src/phoenix/articulatedPet";
 import { startPlugin } from "../../src/phoenix/plugin";
 import { StaticPetView, type StaticPetConfig } from "../../src/phoenix/staticPet";
 import { createFakePhoenix } from "./fakes/fakePhoenix";
@@ -92,7 +92,7 @@ describe("articulated poses (pure)", () => {
   });
 });
 
-function setup(o: { stroll?: boolean; random?: () => number; over?: Partial<StaticPetConfig>; save?: Parameters<typeof mockSave>[0] } = {}) {
+function setup(o: { stroll?: boolean; width?: number | null; random?: () => number; over?: Partial<StaticPetConfig>; save?: Parameters<typeof mockSave>[0] } = {}) {
   const fake = createFakePhoenix({ mirror: "sunbird" });
   const mock = new MockSimulation();
   if (o.save) mock.load(mockSave(o.save));
@@ -100,7 +100,8 @@ function setup(o: { stroll?: boolean; random?: () => number; over?: Partial<Stat
   let t = 1_000_000;
   let taps = 0;
   let stroll = o.stroll ?? false;
-  const picture = new ArticulatedPicture({ idPrefix: "cdx.t.", strollEnabled: () => stroll, random: o.random ?? (() => 0) });
+  let width: number | null = o.width === undefined ? 412 : o.width;
+  const picture = new ArticulatedPicture({ idPrefix: "cdx.t.", strollEnabled: () => stroll, viewportWidth: () => width, random: o.random ?? (() => 0) });
   const library = new SpriteLibrary(2);
   const view = new StaticPetView(fake.px, sim, library, { idPrefix: "cdx.t.", label: "pet.body", onTap: () => taps++, now: () => t, picture }, { ...CFG, ...o.over });
   view.tick();
@@ -113,6 +114,7 @@ function setup(o: { stroll?: boolean; random?: () => number; over?: Partial<Stat
       fake.flushMounts();
     },
     setStroll: (v: boolean) => (stroll = v),
+    setWidth: (v: number | null) => (width = v),
     taps: () => taps,
     container: () => fake.mountedNodes().find((n) => n.props.accessibilityId === "cdx.t.articulated.pet"),
     limbs: () => fake.mountedNodes().find((n) => n.props.accessibilityId === "cdx.t.limbs"),
@@ -120,19 +122,21 @@ function setup(o: { stroll?: boolean; random?: () => number; over?: Partial<Stat
 }
 
 describe("ArticulatedPicture in the StaticPetView lifecycle (fake host)", () => {
-  it("mounts one articulated character in the legacy box, never the sprite, and encodes no image", () => {
+  it("mounts one articulated character in the legacy box, never the sprite; software rotation emits no native rotation", () => {
     const s = setup();
     const c = s.container()!;
     expect(c).toBeDefined();
     expect(c.props).toMatchObject({ width: 72, height: 72, translateX: 100, translateY: -120, gravity: "bottom|start" });
-    expect(s.fake.mountedNodes().some((n) => n.kind === "image")).toBe(false);
+    // only small part images (software-rotated parts), never sprite atlases or frames, never a rotation prop
+    expect(s.fake.mountedNodes().some((n) => n.props.rotation !== undefined)).toBe(false);
+    for (const n of s.fake.mountedNodes().filter((m) => m.kind === "image")) expect(Number(n.props.width)).toBeLessThan(72);
     expect(s.fake.mountedNodes().some((n) => String(n.props.accessibilityId).endsWith("static.pet"))).toBe(false);
     // container + limbs container + 16 parts + details: within the ≈ 35-node budget the #27 diagnostic covers
     const n = s.fake.mountedNodes().length;
     expect(n).toBeGreaterThan(18);
     expect(n).toBeLessThanOrEqual(36);
     expect(s.view.pictureId).toBe("articulated.pet");
-    expect(s.view.currentKey).toMatch(/^art\|stand\|\w+\|1\|right\|0\|72\|/);
+    expect(s.view.currentKey).toMatch(/^art\|stand\|\w+\|1\|right\|0\|raster\|72\|/);
     expect(s.picture.stats.renders).toBe(1);
   });
 
@@ -187,6 +191,39 @@ describe("ArticulatedPicture in the StaticPetView lifecycle (fake host)", () => 
     for (let i = 0; i < 5; i++) asleep.advance(STROLL.minGapMs + STROLL.spanGapMs);
     expect(asleep.picture.stats.steps).toBe(0);
     expect(asleep.view.currentKey).toMatch(/^art\|sleep\|sleep\|/);
+  });
+
+  it("autonomous movement is disabled while the viewport width is unknown", () => {
+    const s = setup({ stroll: true, width: null });
+    for (let i = 0; i < 10; i++) s.advance(STROLL.minGapMs + STROLL.spanGapMs);
+    expect(s.picture.stats.steps + s.picture.stats.turns).toBe(0);
+    expect(s.view.stats.mounts).toBe(1);
+  });
+
+  it("keeps the whole box inside the screen: unknown width uses the safe minimum; large sizes, edge placements, width changes", () => {
+    const left = (s: ReturnType<typeof setup>) => Number(s.container()!.props.translateX);
+    const right = (s: ReturnType<typeof setup>) => left(s) + Number(s.container()!.props.width);
+    // unknown width: clamp into ASSUMED_MIN_WIDTH
+    const a = setup({ width: null, over: { x: 300, size: 128 } });
+    expect(right(a)).toBe(ASSUMED_MIN_WIDTH);
+    expect(left(a)).toBe(ASSUMED_MIN_WIDTH - 128);
+    // known narrow width
+    const b = setup({ width: 360, over: { x: 320, size: 72 } });
+    expect(right(b)).toBeLessThanOrEqual(360);
+    // wider than the screen: pinned to the left edge, never negative
+    const c = setup({ width: 100, over: { x: 50, size: 128 } });
+    expect(left(c)).toBe(0);
+    // a width change re-clamps with one remount
+    const d = setup({ width: 412, over: { x: 300, size: 96 } });
+    expect(right(d)).toBe(396);
+    d.setWidth(360);
+    d.advance(1100);
+    expect(right(d)).toBe(360);
+    expect(d.view.stats.mounts).toBe(2);
+    // the stroll never carries it past the right edge
+    const e = setup({ stroll: true, width: 260, over: { x: 100, size: 72 } });
+    for (let i = 0; i < 12; i++) e.advance(STROLL.minGapMs + STROLL.walkMs + 10);
+    for (const n of e.fake.mountedNodes().filter((m) => m.props.accessibilityId === "cdx.t.articulated.pet")) expect(Number(n.props.translateX) + 72).toBeLessThanOrEqual(260);
   });
 
   it("never moves left of the screen edge", () => {
@@ -244,7 +281,7 @@ describe("plugin with renderMode=articulated (fake host, sunbird mode)", () => {
     const ids = fake.mountedNodes().map((n) => String(n.props.accessibilityId ?? ""));
     expect(ids.some((i) => i.endsWith("articulated.pet"))).toBe(true);
     expect(ids.some((i) => i.endsWith("static.pet"))).toBe(false);
-    expect(fake.mountedNodes().some((n) => n.kind === "image")).toBe(false);
+    expect(fake.mountedNodes().some((n) => n.props.rotation !== undefined)).toBe(false);
 
     await h.debug.menus.run({ kind: "dispatch", action: { type: "feed", itemId: "oat-bar" } });
     await later(fake, 1100);
@@ -265,6 +302,35 @@ describe("plugin with renderMode=articulated (fake host, sunbird mode)", () => {
     await later(again, 100);
     expect(h2.debug.staticPet!.currentKey).toMatch(/^art\|sleep\|/);
     expect(h2.debug.staticPet!.stats.mounts).toBe(1);
+    h2.stop();
+  });
+
+  it("mode switch / reload with a remover that throws on unload: unload never throws, the failure is logged, and the new instance draws one pet of its own", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird", settings: { renderMode: "articulated" } });
+    const realMount = fake.px.ui.mount!;
+    let failRemoves = true;
+    fake.px.ui.mount = ((p: number | "root", n: never) => {
+      const r = realMount(p, n);
+      return () => {
+        if (failRemoves) throw new Error("remove failed");
+        r();
+      };
+    }) as typeof realMount;
+    const h = startPlugin(fake.px, createPreviewProvider());
+    await h.debug.ready;
+    await later(fake, 100);
+    expect(() => h.stop()).not.toThrow();
+    expect(h.debug.staticPet!.stats.droppedRemovers).toBeGreaterThan(0);
+    expect(fake.logs.some((l) => /remover failed during dispose/.test(l))).toBe(true);
+    // The host may still show the old tree; a new plugin instance cannot see it
+    // (documented limitation). It draws exactly one tree of its own.
+    failRemoves = false;
+    const again = createFakePhoenix({ mirror: "sunbird", settings: { renderMode: "static" } });
+    for (const [k, v] of fake.store) again.px.storage.set(k, v);
+    const h2 = startPlugin(again.px, createPreviewProvider());
+    await h2.debug.ready;
+    await later(again, 100);
+    expect(again.mountedNodes().filter((n) => /\.pet$/.test(String(n.props.accessibilityId)))).toHaveLength(1);
     h2.stop();
   });
 
