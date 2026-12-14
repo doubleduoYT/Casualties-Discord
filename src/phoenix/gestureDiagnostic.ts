@@ -13,10 +13,16 @@
  *   idle   (`idleMs`)   - the owner does NOT touch the pad: baseline of
  *                         unattributed events from Discord's own views;
  *   active (`activeMs`) - the owner taps, long-presses and drags on the pad.
- * The report counts, per phase and event, events carrying our own
- * accessibilityId prefix and events with a null accessibilityId. A clear
- * active-minus-idle excess of null-aid pan/drag suggests delivery without
- * attribution; it is evidence to weigh, not proof.
+ * The report counts, per phase and event, events carrying THIS RUN's exact
+ * pad accessibilityId (`own`) and events with a null accessibilityId. Any
+ * other id, including another node sharing the plugin's prefix, is ignored
+ * (ChatGPT review of 23ba206). Null-id counts are supporting observations
+ * only: an active-minus-idle excess suggests unattributed delivery but never
+ * proves the events came from the pad.
+ *
+ * The root is re-read every 250 ms; if it disappears or changes, sampling is
+ * aborted and the report says `ended=root-lost` (incomplete). Only
+ * `ended=completed` is a full sample.
  *
  * Privacy: only counts, plus the KEY NAMES (never values) of the first pan
  * and drag payload from our own pad (preferred) or, failing that, the first
@@ -44,10 +50,14 @@ const zero = (): Counts => ({ press: 0, longPress: 0, pan: 0, drag: 0 });
 
 export interface GestureDiagReport {
   root: number | null | "missing";
+  /** The exact pad accessibilityId of this run (unique per run). */
+  padId: string;
+  /** Only "completed" is a full two-phase sample. */
+  ended: "completed" | "cancelled" | "stopped" | "root-lost" | "error";
   mounted: boolean;
   /** MountNode.onPress callbacks (the traced Handler::Mounted path). */
   onPress: number;
-  /** Events whose accessibilityId starts with our prefix, either phase. */
+  /** Events carrying this run's exact pad accessibilityId, either phase. */
   own: Counts;
   /** Null-accessibilityId events while the pad was untouched (baseline). */
   nullIdle: Counts;
@@ -84,6 +94,7 @@ export function formatGestureDiag(r: GestureDiagReport): string {
   return [
     `root=${r.root === null ? "null" : r.root}`,
     `mount=${r.mounted ? "ok" : "fail"}`,
+    `ended=${r.ended}`,
     `onPress=${r.onPress}`,
     `own=${fmt(r.own)}`,
     `nullIdle=${fmt(r.nullIdle)}`,
@@ -98,8 +109,11 @@ export function formatGestureDiag(r: GestureDiagReport): string {
 
 const keysOf = (payload: unknown): string[] => (payload && typeof payload === "object" ? Object.keys(payload).sort() : []);
 
-/** The pad. Pure; exported for tests. */
-export function gestureDiagTree(idPrefix: string, onPress: () => void): MountNode {
+/** Per-load run counter: every run gets its own pad accessibilityId. */
+let runSeq = 0;
+
+/** The pad. Pure; exported for tests. `padId` is the exact accessibilityId. */
+export function gestureDiagTree(padId: string, onPress: () => void): MountNode {
   return {
     kind: "view",
     props: {
@@ -112,7 +126,7 @@ export function gestureDiagTree(idPrefix: string, onPress: () => void): MountNod
       [PROP.background]: GDIAG.color,
       [PROP.zIndex]: 10_000,
       [PROP.on]: [...GDIAG.events],
-      [PROP.accessibilityId]: `${idPrefix}gdiag.pad`,
+      [PROP.accessibilityId]: padId,
       [PROP.accessibilityLabel]: "Casualties gesture diagnostic pad",
     },
     onPress,
@@ -120,8 +134,9 @@ export function gestureDiagTree(idPrefix: string, onPress: () => void): MountNod
 }
 
 export function startGestureDiagnostic(px: PhoenixApi, o: GestureDiagOptions): GestureDiagRun {
+  const padId = `${o.idPrefix}gdiag.${++runSeq}.pad`;
   const report: GestureDiagReport = {
-    root: "missing", mounted: false, onPress: 0, own: zero(), nullIdle: zero(), nullActive: zero(),
+    root: "missing", padId, ended: "completed", mounted: false, onPress: 0, own: zero(), nullIdle: zero(), nullActive: zero(),
     panKeys: null, dragKeys: null, subscribed: 0, removed: false, errors: [],
   };
   const subs: Remover[] = [];
@@ -152,10 +167,10 @@ export function startGestureDiagnostic(px: PhoenixApi, o: GestureDiagOptions): G
   };
   const onView = (name: GestureEvent) => (ev: ViewEvent) => {
     if (finished) return; // never intercept: no return value
-    const own = ev.accessibilityId?.startsWith(o.idPrefix) === true;
+    const own = ev.accessibilityId === padId; // exact id: never a same-prefix sibling
     if (own) report.own[name]++;
     else if (ev.accessibilityId === null) (phase === "idle" ? report.nullIdle : report.nullActive)[name]++;
-    else return; // another view with its own id: not ours, not counted
+    else return; // any other id (same plugin prefix included): not the pad, not counted
     // Key names from our pad (any phase; attributed is certainly ours) or from
     // unattributed active-phase events. An attributed payload replaces an
     // unattributed one (Codex review of 97544de).
@@ -168,11 +183,16 @@ export function startGestureDiagnostic(px: PhoenixApi, o: GestureDiagOptions): G
     const ui = px.ui;
     if (!ui.mount) {
       report.errors.push("ui.mount unavailable (hooks permission?)");
+      report.ended = "error";
       return report;
     }
+    const readRoot = () => (typeof ui.root === "function" ? ui.root() ?? null : ("missing" as const));
     try {
-      if (typeof ui.root === "function") report.root = ui.root() ?? null;
-      if (report.root === null) return report;
+      report.root = readRoot();
+      if (report.root === null) {
+        report.ended = "root-lost";
+        return report;
+      }
       if (ui.onEvent) {
         for (const name of GDIAG.events) {
           try {
@@ -183,20 +203,32 @@ export function startGestureDiagnostic(px: PhoenixApi, o: GestureDiagOptions): G
           }
         }
       }
-      remover = ui.mount(typeof report.root === "number" ? report.root : "root", gestureDiagTree(o.idPrefix, () => {
+      remover = ui.mount(typeof report.root === "number" ? report.root : "root", gestureDiagTree(padId, () => {
         if (!finished) report.onPress++;
       }));
       report.mounted = true;
-      const wait = async (ms: number) => {
-        for (let t = 0; t < ms && !cancelled && !o.isStopped(); t += 250) await px.sleep(250);
+      /** False when sampling must stop: cancelled, stopped, or the root was lost/replaced. */
+      const wait = async (ms: number): Promise<boolean> => {
+        for (let t = 0; t < ms; t += 250) {
+          if (cancelled || o.isStopped()) break;
+          await px.sleep(250);
+          if (cancelled || o.isStopped()) break;
+          if (readRoot() !== report.root) {
+            report.ended = "root-lost"; // the pad left the screen with its root: incomplete sample
+            return false;
+          }
+        }
+        if (cancelled) report.ended = "cancelled";
+        else if (o.isStopped()) report.ended = "stopped";
+        return report.ended === "completed";
       };
-      await wait(o.idleMs ?? GDIAG.idleMs);
-      if (cancelled || o.isStopped()) return report;
+      if (!(await wait(o.idleMs ?? GDIAG.idleMs))) return report;
       phase = "active";
       o.onActive?.();
       await wait(o.activeMs ?? GDIAG.activeMs);
     } catch (err) {
       report.errors.push(String(err));
+      report.ended = "error";
     } finally {
       cleanup();
     }

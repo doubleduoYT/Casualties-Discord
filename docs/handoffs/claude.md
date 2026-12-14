@@ -427,3 +427,8 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
 - **Suite:** `npm run test:all` → vitest 214/214, core 35/35.
 - **Bundle:** production 163641 bytes (+7 KB vs develop).
 - **Codex automated review fix** (P2, at `97544de`): payload key names are now captured from **attributed** (own-aid) pan/drag events too, in either phase. They are preferred over unattributed ones, and views with another accessibilityId are ignored entirely. Regression added. vitest 215/215.
+- **ChatGPT review fix** (at `23ba206`):
+  - Attribution now matches **this run's exact pad accessibilityId** (`<prefix>gdiag.<run>.pad`, unique per run). Same-prefix siblings, earlier runs and child-like ids are ignored, and null-id counts are documented as supporting observations only.
+  - The root is re-read every 250 ms. Loss or replacement aborts sampling with `ended=root-lost`, an incomplete report, and the owner is never asked to touch a pad that has left the screen. `ended=` is in the report line.
+  - Regressions added: a same-prefix sibling, root loss (null) and root replacement (7). Mutations (prefix matching, no root poll) each fail a test.
+  - Synced with develop `7b0c353`.

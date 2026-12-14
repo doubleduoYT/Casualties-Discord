@@ -16,7 +16,7 @@ async function drive(fake: ReturnType<typeof createFakePhoenix>, done: () => boo
 
 describe("gesture diagnostic (pure)", () => {
   it("is one touchable pad with verified props, listening to press/longPress/pan/drag", () => {
-    const t = gestureDiagTree("cdx.t.", () => undefined);
+    const t = gestureDiagTree("cdx.t.gdiag.1.pad", () => undefined);
     for (const k of Object.keys(t.props!)) expect(VERIFIED_PROP_NAMES.has(k), k).toBe(true);
     expect(t.props!.on).toEqual(["press", "longPress", "pan", "drag"]);
     expect(t.props).not.toHaveProperty("pointerEvents"); // must receive touches
@@ -33,7 +33,8 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     let report: Awaited<typeof run.done> | null = null;
     void run.done.then((r) => (report = r));
     await fake.wake();
-    const pad = fake.mountedNodes().find((n) => n.props.accessibilityId === "cdx.t.gdiag.pad")!;
+    const pad = fake.mountedNodes().find((n) => /^cdx\.t\.gdiag\.\d+\.pad$/.test(String(n.props.accessibilityId)))!;
+    const padId = String(pad.props.accessibilityId);
     expect(pad.parent).toBe(1);
     fake.emitView("pan", 999, { secret: "x" }, null); // Discord's own view, idle phase
     await drive(fake, () => active);
@@ -41,7 +42,7 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     fake.emitView("pan", pad.id, { x: 10, y: 20, dx: 1, dy: 2 });
     fake.emitView("pan", pad.id, { other: 1 });
     fake.emitView("drag", pad.id, { state: "end", vx: 3 });
-    fake.emitView("press", 5, {}, "cdx.t.gdiag.pad"); // if the host did attribute it
+    fake.emitView("press", 5, {}, padId); // if the host did attribute it
     await drive(fake, () => report !== null);
     expect(report).toMatchObject({
       root: 1, mounted: true, onPress: 1, subscribed: 4, removed: true, errors: [],
@@ -54,7 +55,7 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     expect(JSON.stringify(report)).not.toContain("secret");
     expect(fake.nodes.size).toBe(0);
     expect(fake.hasEventHandlers("pan")).toBe(false);
-    expect(formatGestureDiag(report!)).toBe("root=1 mount=ok onPress=1 own=1/0/0/0 nullIdle=0/0/1/0 nullActive=0/0/2/1 panKeys=dx,dy,x,y dragKeys=state,vx subs=4 removed=yes errors=0");
+    expect(formatGestureDiag(report!)).toBe("root=1 mount=ok ended=completed onPress=1 own=1/0/0/0 nullIdle=0/0/1/0 nullActive=0/0/2/1 panKeys=dx,dy,x,y dragKeys=state,vx subs=4 removed=yes errors=0");
   });
 
   it("captures payload key names from attributed (own) gestures, preferring them over unattributed ones", async () => {
@@ -64,20 +65,63 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     let report: Awaited<typeof run.done> | null = null;
     void run.done.then((r) => (report = r));
     await drive(fake, () => active);
+    const padId = String(fake.mountedNodes()[0].props.accessibilityId);
     fake.emitView("pan", 3, { a: 1 }, null); // unattributed first
-    fake.emitView("pan", 4, { x: 1, y: 2, state: "move" }, "cdx.t.gdiag.pad"); // best case: attributed
-    fake.emitView("pan", 4, { later: 1 }, "cdx.t.gdiag.pad");
-    fake.emitView("drag", 4, { vx: 1 }, "cdx.t.gdiag.pad");
+    fake.emitView("pan", 4, { x: 1, y: 2, state: "move" }, padId); // best case: attributed
+    fake.emitView("pan", 4, { later: 1 }, padId);
+    fake.emitView("drag", 4, { vx: 1 }, padId);
     fake.emitView("drag", 9, { b: 2 }, null);
     fake.emitView("pan", 8, { foreign: 1 }, "discord.other"); // another view's id: ignored entirely
     await drive(fake, () => report !== null);
     expect(report).toMatchObject({ own: { pan: 2, drag: 1 }, nullActive: { pan: 1, drag: 1 }, panKeys: ["state", "x", "y"], dragKeys: ["vx"] });
   });
 
+  it("counts only this run's exact pad id: same-prefix siblings and earlier runs are ignored", async () => {
+    const fake = createFakePhoenix({ mirror: "sunbird" });
+    const first = startGestureDiagnostic(fake.px, { idPrefix: "cdx.t.", idleMs: 250, activeMs: 250, isStopped: () => false });
+    let r1: Awaited<typeof first.done> | null = null;
+    void first.done.then((r) => (r1 = r));
+    await drive(fake, () => r1 !== null);
+    let active = false;
+    const run = startGestureDiagnostic(fake.px, { idPrefix: "cdx.t.", idleMs: 250, activeMs: 500, isStopped: () => false, onActive: () => (active = true) });
+    let report: Awaited<typeof run.done> | null = null;
+    void run.done.then((r) => (report = r));
+    await drive(fake, () => active);
+    const padId = String(fake.mountedNodes()[0].props.accessibilityId);
+    expect(padId).not.toBe(r1!.padId); // unique per run
+    for (const sibling of ["cdx.t.static.pet", "cdx.t.gdiag.pad", "cdx.t.gdiag.x", r1!.padId, `${padId}.child`, "cdx.t."]) {
+      fake.emitView("pan", 7, { sibling: 1 }, sibling); // shares the plugin prefix, is not this pad
+      fake.emitView("press", 7, {}, sibling);
+    }
+    fake.emitView("drag", 4, { vx: 1 }, padId);
+    await drive(fake, () => report !== null);
+    expect(report).toMatchObject({ padId, ended: "completed", own: { press: 0, longPress: 0, pan: 0, drag: 1 }, nullActive: { press: 0, pan: 0, drag: 0 }, panKeys: null, dragKeys: ["vx"] });
+  });
+
+  it("aborts with ended=root-lost (incomplete) when the root disappears or is replaced mid-run", async () => {
+    for (const next of [null, 7]) {
+      const fake = createFakePhoenix({ mirror: "sunbird" });
+      let root: number | null = 1;
+      let active = false;
+      const px = { ...fake.px, ui: { ...fake.px.ui, root: () => root } };
+      const run = startGestureDiagnostic(px, { idPrefix: "p.", idleMs: 1000, activeMs: 5000, isStopped: () => false, onActive: () => (active = true) });
+      let report: Awaited<typeof run.done> | null = null;
+      void run.done.then((r) => (report = r));
+      await fake.wake();
+      root = next; // during the idle phase
+      await drive(fake, () => report !== null);
+      expect(report, String(next)).toMatchObject({ ended: "root-lost", mounted: true, removed: true });
+      expect(active).toBe(false); // never asked the owner to touch a pad that left the screen
+      expect(formatGestureDiag(report!)).toContain("ended=root-lost");
+      expect(fake.nodes.size).toBe(0);
+      expect(fake.hasEventHandlers("pan")).toBe(false);
+    }
+  });
+
   it("does not mount without a root", async () => {
     const fake = createFakePhoenix({ mirror: "sunbird", rootReady: false });
     const r = await startGestureDiagnostic(fake.px, { idPrefix: "p.", isStopped: () => false }).done;
-    expect(r).toMatchObject({ root: null, mounted: false, subscribed: 0 });
+    expect(r).toMatchObject({ root: null, mounted: false, subscribed: 0, ended: "root-lost" });
     expect(fake.nodes.size).toBe(0);
   });
 
@@ -95,6 +139,7 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     void run.done.then((r) => (report = r));
     await drive(fake, () => report !== null);
     expect(report!.onPress).toBe(0);
+    expect(report!.ended).toBe("cancelled");
     expect(pad).toBeDefined();
   });
 
@@ -107,7 +152,7 @@ describe("gesture diagnostic (fake host, sunbird mode)", () => {
     fake.settingsButton("rendererDiagnostic");
     expect(fake.toasts.at(-1)).toMatch(/already running/);
     await fake.wake();
-    expect(fake.mountedNodes().some((n) => String(n.props.accessibilityId).endsWith("gdiag.pad"))).toBe(true);
+    expect(fake.mountedNodes().some((n) => /gdiag\.\d+\.pad$/.test(String(n.props.accessibilityId)))).toBe(true);
     h.stop();
     expect(fake.nodes.size).toBe(0);
   });
