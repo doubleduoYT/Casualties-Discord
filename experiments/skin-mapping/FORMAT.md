@@ -1,0 +1,9 @@
+# Skin manifest version 1 draft
+
+The core accepts parsed JSON. Run `node experiments/skin-mapping/example/materialize.cjs` for a complete original sample with one PNG used for all 16 parts. Missing parts fall back to the renderer's placeholder. Appearance lookup chooses the requested condition, then the expression, then base. Decorations are ordered by local layer and ID inside their segment's existing draw slot.
+
+Sizes and attachment offsets use body-height units. Pivots use normalized texture UVs, with V increasing down. For default opposite-facing art, reflect canonical X and negate angle, then flip the texture and use `1-u` as its raw pivot. Authored left PNGs are already facing left and supply their own UV pivot; flip is disabled. Alpha stays in the PNG. The returned rotated artwork bounds let the renderer compute visual overhang and reserve a touch box without resizing colliders.
+
+Allowed paths are exact pack-relative PNG references with ASCII components. Normalization rejects traversal, rooted paths, drive paths, backslashes, percent escapes, empty segments and case-colliding textures. A host reader must open only contained regular files without following symlinks, verify actual byte count and inspect PNG dimensions before decoding. Pass trusted regular-file metadata to `selectPack`; it validates all references before replacing the current pack. This pure module does not resolve disk paths or decode PNGs. Readers must impose their own compressed and decoded budget during I/O and decoding.
+
+Per-pack caps are 64 textures, 2 MB packaged and 8 MB estimated RGBA storage. Per-image caps are a 1024-pixel edge and 512 kB packaged. Keep native decoded textures in a bounded cache, with lifetime tied to appearance and unload. This module owns no native resource cache. Joint centers, contact geometry and saves are unchanged.
