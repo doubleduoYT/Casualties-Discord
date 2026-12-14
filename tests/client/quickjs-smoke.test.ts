@@ -199,8 +199,21 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     }
   }, 30_000);
 
-  it("[static mode, default] mounts one visible still pet, never calls ui.update, taps via onPress, cleans up", async () => {
-    const { vm, run, pump, frames } = await openSession(bundlePath);
+  it("default drawing: articulated in the device-test preview, the legacy sprite in production", async () => {
+    const { vm, run, frames } = await openSession(bundlePath);
+    try {
+      frames(10);
+      expect(run("__stats.errors")).toEqual([]);
+      const articulated = run(`__nodesProps().filter(function(p){ return /articulated\\.pet$/.test(String(p.accessibilityId)); }).length`);
+      const sprite = run(`__nodesProps().filter(function(p){ return /static\\.pet$/.test(String(p.accessibilityId)); }).length`);
+      expect([articulated, sprite]).toEqual(target === "preview" ? [1, 0] : [0, 1]);
+    } finally {
+      vm.dispose();
+    }
+  }, 30_000);
+
+  it("[static (legacy) mode] mounts one visible still pet, never calls ui.update, taps via onPress, cleans up", async () => {
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "static" });
     try {
       frames(40);
       expect(run("__stats.errors")).toEqual([]);
@@ -210,6 +223,29 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
       const hidden = run(`(function(){var h=0; __nodesProps().forEach(function(p){ if (p.hidden === true) h++; }); return h;})()`);
       expect(hidden).toBe(0);
       expect(run("__chooseCalls")).toBe(0);
+      expect(run(`__press("cdx.")`)).toBe(1);
+      pump();
+      expect(run("__chooseCalls")).toBe(1);
+      run("__unload()");
+      pump();
+      expect(run("__nodes()")).toBe(0);
+    } finally {
+      vm.dispose();
+    }
+  }, 30_000);
+
+  it("[articulated mode, experimental] mounts one articulated character (software rotation: no rotation prop, verified props only), taps via onPress, cleans up", async () => {
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated" });
+    try {
+      frames(40);
+      expect(run("__stats.errors")).toEqual([]);
+      expect(run("__stats.mounts")).toBe(1); // nothing discrete changed: one picture, not one per frame
+      const nodes = run("__nodes()") as number;
+      expect(nodes).toBeGreaterThan(18); // container + limbs container + 16 parts + details
+      expect(nodes).toBeLessThanOrEqual(36);
+      expect(run("__stats.updates")).toBe(0);
+      expect(run(`__nodesProps().filter(function(p){ return p.rotation !== undefined; }).length`)).toBe(0);
+      expect(run(`__nodesProps().filter(function(p){ return /articulated\\.pet$/.test(String(p.accessibilityId)); }).length`)).toBe(1);
       expect(run(`__press("cdx.")`)).toBe(1);
       pump();
       expect(run("__chooseCalls")).toBe(1);

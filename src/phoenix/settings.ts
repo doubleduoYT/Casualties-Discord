@@ -20,9 +20,15 @@ export interface SettingsValues {
   readonly maxFps: "15" | "24" | "30";
   readonly discordEvents: boolean;
   readonly notifications: boolean;
-  /** CLIENT-003: "static" draws a still pet that Sunbird 9823d96 can show; "animated" needs node ids Sunbird does not expose. */
-  readonly renderMode: "static" | "animated";
+  /**
+   * CLIENT-003: "static" draws the legacy still sprite that Sunbird 9823d96 can show (default, compatibility).
+   * "articulated" (experimental, LIMB-RENDER-003) draws the 16-part character as discrete stills.
+   * "animated" needs node ids Sunbird does not expose.
+   */
+  readonly renderMode: "static" | "articulated" | "animated";
   readonly placement: "bottom" | "top";
+  /** Articulated renderer: "software" pre-rotates part images (default); "native" uses unverified native rotation. */
+  readonly limbRotation: "software" | "native";
 }
 
 export interface SettingsHandlers {
@@ -34,6 +40,8 @@ export interface SettingsHandlers {
   resetPosition(): void;
   discardSave(): void;
   rendererDiagnostic(): void;
+  /** Build-flavour default for renderMode (legacy "static" when absent). */
+  defaultRenderMode?: SettingsValues["renderMode"];
   onRenderMode(v: string): void;
   onPlacement(v: string): void;
 }
@@ -94,10 +102,22 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       description: t("settings.renderMode.desc"),
       options: [
         { value: "static", label: t("settings.renderMode.static") },
+        { value: "articulated", label: t("settings.renderMode.articulated") },
         { value: "animated", label: t("settings.renderMode.animated") },
       ],
-      default: "static",
+      default: h.defaultRenderMode ?? "static",
       onChange: h.onRenderMode,
+    },
+    limbRotation: {
+      type: "select",
+      title: t("settings.limbRotation"),
+      description: t("settings.limbRotation.desc"),
+      options: [
+        { value: "software", label: t("settings.limbRotation.software") },
+        { value: "native", label: t("settings.limbRotation.native") },
+      ],
+      default: "software",
+      onChange: h.onPetChange,
     },
     placement: {
       type: "select",

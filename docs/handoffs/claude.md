@@ -415,3 +415,95 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
     - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
     - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
     - there are 2 mounts per episode.
+
+## 18. Static pet: per-frame images + lazy atlases (branch `claude/static-frame-images`, from develop `6ced17c`)
+- **Why:** low-end Android (priority 5). The static pet mounted the whole body atlas (576×432 px source), sized and shifted inside a clip box, just to show one 72×72 cell. The same was done for the face atlas. Every pose remount sends and decodes that whole atlas.
+- **Per-frame images.** `SpriteLibrary.frameUri(appearance, kind, index)` encodes one frame as its own indexed PNG, in an LRU of 16. `layoutStaticPose(..., frames)` then gives each image exactly its clip box (`atlasW = w`, offsets 0). The on-screen geometry is unchanged, and the tree shape is unchanged (clip view + image).
+- **Lazy atlases.** Atlas `uri` is now encoded on first read. The animated renderer and the renderer diagnostic still read it; the static path never does.
+- **Measured** in standalone QuickJS (quickjs-emscripten 0.31, cloud x64; **not ARM, not the Phoenix host**): static startup encode went from about 426 ms (3 atlases + geometry) to 57–86 ms (geometry + 2 frames). Encoding all three atlases on demand costs about 315 ms.
+- **Not measured:** the host's decoded bitmap size or memory. That needs a device run.
+- **Tests:**
+  - `tests/client/static-frame-images.test.ts` (3): every body and face frame decodes to exactly its atlas cell's pixels and palette; LRU and clamping; geometry is identical at sizes 40/72/128 with an image area ≥ 8× smaller.
+  - `perf-storage` cache test updated for the lazy encode, and a new test checks that the static path encodes 0 atlases.
+  - `npm run test:all` → vitest 212/212, core 35/35. Production bundle 158942 bytes.
+- **Device check needed:** the pet looks identical (same pose, face position and crispness), and pose changes still show the right frame.
+- **Review fix (Codex, low): frame-cache capacity.** A negative, NaN or infinite `maxFrames` used to make eviction loop forever or never bound the cache. Now the capacity is a constructor argument, `new SpriteLibrary(scale, maxEntries, maxFrames = 16)`. It must be an integer in [1, 256], otherwise a `RangeError` is thrown, and it is fixed for the life of the instance. `frameUri` no longer takes a capacity. A non-finite frame index throws; finite out-of-range indices still clamp. `clear()` also empties the frame cache.
+  - Regression tests (`static-frame-images`, now 5): the invalid values -1, 0, 0.5, 257, NaN and ±Infinity throw, while 1/16/256 are accepted; across 200 interleaved hits and misses at capacity 4 the cache never grows past its capacity and keeps LRU order with hit-refresh; capacity 1 works. Mutation check: replacing the eviction loop with a loose bound fails the test.
+  - Visual output is unchanged: the pixel/palette equality and geometry tests still pass for every frame.
+  - `npm run test:all` → vitest 214/214 (before the develop merge), core passed.
+- **Hardening (owner request):**
+  - The frame-equality test now also checks the **tRNS (transparency) chunk** for every frame of every palette (5 palettes × body + face), and that palette index 0 is fully transparent.
+  - `maxFrames` is now a private field behind a getter, so it is immutable at runtime as well: assignment throws `TypeError` and the bound still holds (new test).
+  - Static frame tests: 6.
+
+## 19. LIMB-RENDER-003 experimental articulated pet renderer (branch `claude/articulated-renderer`, from develop `1ea617a`)
+- **What:** an actual pet renderer, not a diagnostic. With **Pet drawing → Articulated character (experimental)**, the ordinary sprite pet is replaced by the 16-part character during normal use.
+  - Production default stays the legacy sprite (**Still**), which is the explicit compatibility/fallback mode.
+  - The **device-test preview** build defaults to articulated, so the owner sees it without a settings change. A value the user stored earlier still wins.
+- **One lifecycle, one picture.** `StaticPetView` now mounts a `PetPicture`: `SpritePicture` (legacy, output and keys unchanged) or `ArticulatedPicture`. Root polling and retries, generation-guarded taps, the 1 s / 20-per-minute throttle, remover retries and synchronous dispose are shared. Exactly one tree is ever mounted, so the sprite and the character are never shown together.
+- **Poses** (`src/client/render/articulatedPoses.ts`, pure):
+  - stand, walk, sit, rest, sleep, eat, drink, incapacitated, recover, pet.
+  - stand/rest/sleep are the core's canonical presets; the rest are client presentation presets as joint angles on the same rig.
+  - Each (pose, face) pair is grounded on its lowest rotated edge and cached; there are 100 combinations at most.
+  - Every pose, face and facing fits the legacy `size × size` box at `pxPerUnit = 0.88·size` (tested at 40/72/128), so the tap area is unchanged.
+- **Survival mapping:**
+  - dead → incapacitated at 55 % opacity; incapacitated → incapacitated/hurt; sleeping → sleep;
+  - low energy → rest/tired; limp > 0.6 → sit; otherwise stand.
+  - Reactions: ate → eat, drank → drink, recovered → recover, menu pet/toss → pet. Conditions always beat reactions.
+  - Nothing feeds back into the simulation, injury mechanics or the save.
+- **Faces and head:** 10 original procedural faces (normal, happy, sad, tired, hungry, hurt, scared, sleep, eat, bliss). Each expression also tilts the head (up when happy, down when sad or tired).
+- **Facing and stroll (discrete):**
+  - Only with Wander on and Reduced motion and Battery saver off, and only while awake and able.
+  - Every 25–55 s the pet takes one step of 0.35·size. That is one walk picture, then one stand picture 1.5 s later.
+  - At ±1.4·size from home it turns instead (one picture). It never goes left of the screen edge.
+  - This is **not** animation: no tweening, at most 2 remounts per step.
+- **Native rotation** is emitted under the centre-pivot, clockwise-degrees hypothesis that #27 row R and #42 test. **Not device-verified.** If device evidence contradicts it, this renderer stays experimental and off by default.
+- **Continuous animation: not implemented, by design.** Sunbird pin `9823d96`, and Codex's re-check of upstream `1bdb51f` on 2026-12-14, show the mount returns a remover only, raw updates need numeric node ids, and `find`/`onNode` read the mirror. There is no supported, owned, mutable mounted-subtree handle. Discrete stills only.
+- **Not in this PR:**
+  - speech bubble (#22 is not merged; the container box is the same as the sprite's, so the #22 anchor applies unchanged);
+  - drag, throw and ragdoll (gated on #44 device evidence; null-id events are never treated as pet gestures);
+  - palette for the articulated art.
+- **Measured** in standalone QuickJS (quickjs-emscripten 0.31, cloud x64; **not ARM, not the Phoenix host**):
+  - first picture ≈ 2–3 ms;
+  - warm picture ≈ 0.6–0.7 ms (including cold pose builds for new combinations);
+  - `key()` ≈ 5 µs.
+  - No images are encoded in articulated mode; the legacy static path encodes ~57–86 ms on the same harness.
+- **Tests:**
+  - `tests/client/articulated-pet.test.ts` (15):
+    - pure: grounding, caching, distinct poses, canonical match, head tilt and face art, state mapping, box fit;
+    - view: one picture with no images and ≤ 36 nodes, taps, throttle, discrete stroll, edge clamp, mirror, root loss/replacement, dispose;
+    - plugin: articulated mode end-to-end with reload, and production default sprite.
+  - QuickJS smoke (+4 across both bundles): articulated mode mounts once with no `ui.update`, no image nodes and only verified props, taps, unloads clean; default per flavour.
+  - Legacy sprite tests are unchanged and pass.
+- **Device checks needed** (preview artifact):
+  1. the character appears in normal use, in place of the sprite;
+  2. parts are joined in all poses;
+  3. facing mirrors;
+  4. rotations look right;
+  5. there is no flicker or doubled picture on pose change;
+  6. hide, show, reload and channel switches keep exactly one pet;
+  7. tapping opens the menu.
+
+### 19a. Review fixes on #50 (ChatGPT source review of `0d1d1fe`)
+- **Fail-closed replacement** (`StaticPetView`, shared by the sprite and the articulated picture):
+  - The old tree is now **removed before** the new one is mounted. If its remover throws, nothing new is mounted until a bounded retry succeeds (`blockedByRemoval`).
+  - After 3 failures the handle is dropped and the view **halts** (`isHalted`): it never mounts again in this plugin instance, so a possibly lingering tree is never joined by a second.
+  - The overclaim is removed. A remover that returns normally only means the removal was *queued*; Sunbird acknowledges neither mount nor removal, and a mock "removed" is not native evidence. Removing first trades a possible brief overlap for a possible brief gap. A tree whose remover failed during unload/reload may linger natively, and the new instance cannot see it.
+  - Tests:
+    - removal precedes mount;
+    - a throwing remover blocks the replacement until a retry succeeds;
+    - a dropped remover halts across state, size and root changes;
+    - a plugin mode switch/reload with removers throwing on unload: no throw, logged, and the new instance draws exactly one pet.
+  - Mutations: mount-then-remove (2 fail), no block (3 fail), no halt (2 fail).
+- **Screen area:**
+  - The whole box (art union and tap area both lie inside `size × size`) is clamped to `[0, width]`. With **unknown width** (always, today: mounted nodes cannot learn layout, and #44 tests event delivery) it is clamped into `ASSUMED_MIN_WIDTH = 320` dp. A pet wider than the width is pinned left.
+  - **Autonomous walking is disabled while the width is unknown**, and the setting text says so.
+  - Tests: size 128 at x = 300, a narrow known width, an oversized pet, a width change re-clamping with one remount, and a stroll that never passes the right edge.
+- **Rotation fallback:**
+  - New default `limbRotation = "software"`: every rotated body part (base plus details) is drawn into its own small palette PNG covering its rotated bounds (`src/client/render/partRaster.ts`, density 2, ≤ 65536 px per part, bounded LRU of 96). It is placed with translate/width/height only, the features already seen on device (#17/#20).
+  - This is not a flattened sprite: each part keeps its own rig transform, and a later skin texture uses the same path.
+  - `native` (centre-pivot, clockwise-degrees hypothesis) is an explicit opt-in. The tree never emits a `rotation` prop by default.
+  - Browser cross-check (Chromium canvas, not device): over 60 pose/face/facing cases, the software images vs reference rotated rects mismatch on 4.6 % of covered pixels at density 2, and 1.3 % at matching density 4. That is edge quantisation, not misplacement.
+  - QuickJS x64 (not device): a picture whose parts aren't cached yet costs ≈ 8 ms (≈ 6 part encodes); a cached one ≈ 0.4 ms.
+- **#45 integrated:** develop and `claude/static-frame-images` are merged in. The legacy fallback (`SpritePicture`) uses frame-sized images and lazy atlases.
+- **Tests:** vitest 247/247, core 46/46, mock-host 16/16, both builds (preview 197013 B, production 199344 B).
