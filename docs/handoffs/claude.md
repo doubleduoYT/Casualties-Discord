@@ -427,3 +427,7 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
   - `perf-storage` cache test updated for the lazy encode, and a new test checks that the static path encodes 0 atlases.
   - `npm run test:all` → vitest 212/212, core 35/35. Production bundle 158942 bytes.
 - **Device check needed:** the pet looks identical (same pose, face position and crispness), and pose changes still show the right frame.
+- **Review fix (Codex, low): frame-cache capacity.** A negative, NaN or infinite `maxFrames` used to make eviction loop forever or never bound the cache. Now the capacity is a constructor argument, `new SpriteLibrary(scale, maxEntries, maxFrames = 16)`. It must be an integer in [1, 256], otherwise a `RangeError` is thrown, and it is fixed for the life of the instance. `frameUri` no longer takes a capacity. A non-finite frame index throws; finite out-of-range indices still clamp. `clear()` also empties the frame cache.
+  - Regression tests (`static-frame-images`, now 5): the invalid values -1, 0, 0.5, 257, NaN and ±Infinity throw, while 1/16/256 are accepted; across 200 interleaved hits and misses at capacity 4 the cache never grows past its capacity and keeps LRU order with hit-refresh; capacity 1 works. Mutation check: replacing the eviction loop with a loose bound fails the test.
+  - Visual output is unchanged: the pixel/palette equality and geometry tests still pass for every frame.
+  - `npm run test:all` → vitest 214/214 (before the develop merge), core passed.

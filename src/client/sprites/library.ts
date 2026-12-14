@@ -51,6 +51,8 @@ export class SpriteLibrary {
   private geometry: { body: Packed; face: Packed; fx: Packed; clips: Record<string, ClipDef>; anchors: { x: number; y: number }[] } | null = null;
   private cache = new Map<string, SpriteSet>();
   private frames = new Map<string, string>();
+  /** Frame-cache capacity: a fixed, validated bound (see constructor). */
+  readonly maxFrames: number;
   encodeCount = 0;
   /** Single-frame PNG encodings (see frameUri). */
   frameEncodeCount = 0;
@@ -58,7 +60,14 @@ export class SpriteLibrary {
   constructor(
     readonly scale = 3,
     readonly maxEntries = 3,
-  ) {}
+    maxFrames = 16,
+  ) {
+    // Bounded-capacity contract (Codex review of 6e4d2de): an integer in
+    // [1, 256]. Anything else (negative, 0, NaN, Infinity, fractions) throws
+    // here, so eviction can never loop forever or become unbounded.
+    if (!Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > 256) throw new RangeError("maxFrames must be an integer in [1, 256]");
+    this.maxFrames = maxFrames;
+  }
 
   private build() {
     if (this.geometry) return this.geometry;
@@ -135,11 +144,13 @@ export class SpriteLibrary {
    * `maxFrames` entries). A static pet then mounts a frame-sized image
    * instead of the whole atlas clipped to one cell, so the host decodes and
    * holds a bitmap the size of what is shown (e.g. 72×72 instead of
-   * 576×432 per body image). Same pixels, same palette.
+   * 576×432 per body image). Same pixels, same palette. The cache holds at
+   * most `maxFrames` entries (constructor), on hits and misses alike.
    */
-  frameUri(appearance: Pick<Appearance, "palette" | "customColors">, kind: "body" | "face", index: number, maxFrames = 16): string {
+  frameUri(appearance: Pick<Appearance, "palette" | "customColors">, kind: "body" | "face", index: number): string {
     const g = this.build();
     const p = g[kind];
+    if (!Number.isFinite(index)) throw new RangeError("Invalid frame index");
     const i = Math.max(0, Math.min(p.count - 1, Math.floor(index)));
     const pk = paletteKey(appearance);
     const key = `${kind}:${i}@${pk}@${this.scale}`;
@@ -158,8 +169,13 @@ export class SpriteLibrary {
     this.frameEncodeCount++;
     const uri = pngDataUri({ width: fw, height: fh, pixels, palette: paletteFor(appearance) });
     this.frames.set(key, uri);
-    while (this.frames.size > maxFrames) this.frames.delete(this.frames.keys().next().value as string);
+    while (this.frames.size > this.maxFrames) this.frames.delete(this.frames.keys().next().value as string);
     return uri;
+  }
+
+  /** Current number of cached single-frame encodings (≤ maxFrames). */
+  get frameCacheSize(): number {
+    return this.frames.size;
   }
 
   clear() {

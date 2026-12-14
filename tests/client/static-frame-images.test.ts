@@ -28,13 +28,13 @@ function decode(uri: string) {
 
 describe("per-frame static images", () => {
   it("each frame image has exactly the pixels and palette of its atlas cell (body and face)", () => {
-    const lib = new SpriteLibrary();
+    const lib = new SpriteLibrary(3, 3, 64);
     const set = lib.get({ palette: "slate" });
     for (const kind of ["body", "face"] as const) {
       const atlas = set[kind];
       const a = decode(atlas.uri);
       for (let i = 0; i < atlas.frameCount; i++) {
-        const f = decode(lib.frameUri({ palette: "slate" }, kind, i, 64));
+        const f = decode(lib.frameUri({ palette: "slate" }, kind, i));
         expect([f.width, f.height]).toEqual([atlas.frameWidth, atlas.frameHeight]);
         expect(f.plte.equals(a.plte)).toBe(true);
         const ox = (i % atlas.cols) * atlas.frameWidth;
@@ -47,17 +47,49 @@ describe("per-frame static images", () => {
     }
   });
 
-  it("caches frames per palette with a bounded LRU and clamps the index", () => {
+  it("caches frames per palette and clamps the index; rejects non-finite indices", () => {
     const lib = new SpriteLibrary();
     const a = lib.frameUri({ palette: "slate" }, "body", 3);
     expect(lib.frameUri({ palette: "slate" }, "body", 3)).toBe(a);
     expect(lib.frameEncodeCount).toBe(1);
     expect(lib.frameUri({ palette: "sand" }, "body", 3)).not.toBe(a);
     expect(lib.frameEncodeCount).toBe(2);
-    for (let i = 0; i < 20; i++) lib.frameUri({ palette: "slate" }, "face", i % 12, 4);
-    lib.frameUri({ palette: "slate" }, "body", 3, 4);
-    expect(lib.frameEncodeCount).toBeGreaterThan(14); // evicted, re-encoded
     expect(lib.frameUri({ palette: "slate" }, "body", 9999)).toBe(lib.frameUri({ palette: "slate" }, "body", 45));
+    for (const bad of [NaN, Infinity, -Infinity]) expect(() => lib.frameUri({ palette: "slate" }, "body", bad)).toThrow(RangeError);
+  });
+
+  it("bounded capacity contract: an integer in [1, 256]; anything else throws at construction", () => {
+    for (const bad of [-1, 0, 0.5, 257, NaN, Infinity, -Infinity]) expect(() => new SpriteLibrary(3, 3, bad), String(bad)).toThrow(RangeError);
+    for (const ok of [1, 16, 256]) expect(new SpriteLibrary(3, 3, ok).maxFrames).toBe(ok);
+    expect(new SpriteLibrary().maxFrames).toBe(16);
+  });
+
+  it("never exceeds capacity on misses or hits, and evicts least recently used (hits refresh recency)", () => {
+    const lib = new SpriteLibrary(3, 3, 4);
+    const uri = (i: number) => lib.frameUri({ palette: "slate" }, "face", i);
+    for (let i = 0; i < 4; i++) uri(i); // fill: 0 1 2 3
+    expect(lib.frameCacheSize).toBe(4);
+    uri(0); // hit: 0 becomes most recent (order 1 2 3 0)
+    expect(lib.frameEncodeCount).toBe(4);
+    expect(lib.frameCacheSize).toBe(4);
+    uri(4); // miss: evicts 1, the least recently used
+    expect(lib.frameCacheSize).toBe(4);
+    const before = lib.frameEncodeCount;
+    uri(0); // still cached thanks to the earlier hit
+    expect(lib.frameEncodeCount).toBe(before);
+    uri(1); // was evicted: re-encoded
+    expect(lib.frameEncodeCount).toBe(before + 1);
+    for (let k = 0; k < 200; k++) {
+      uri(k % 12);
+      if (k % 3 === 0) uri(0); // interleaved hits
+      expect(lib.frameCacheSize).toBeLessThanOrEqual(4);
+    }
+    const one = new SpriteLibrary(3, 3, 1);
+    one.frameUri({ palette: "slate" }, "body", 1);
+    one.frameUri({ palette: "slate" }, "body", 1);
+    one.frameUri({ palette: "slate" }, "body", 2);
+    expect(one.frameCacheSize).toBe(1);
+    expect(one.frameEncodeCount).toBe(2);
   });
 
   it("keeps the on-screen geometry identical and shrinks each image to its clip box", () => {
