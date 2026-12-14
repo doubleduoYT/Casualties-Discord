@@ -275,7 +275,12 @@ export class StaticPetView {
     const c = this.cfg;
     const pose = staticPoseFor(present(this.sim.snapshot()), this.reaction);
     const set = this.library.get({ palette: c.palette });
-    const L = layoutStaticPose(set, pose, c.size);
+    // One frame-sized image per part instead of the clipped atlas (smaller decoded bitmap).
+    const app = { palette: c.palette };
+    const L = layoutStaticPose(set, pose, c.size, {
+      body: (i) => this.library.frameUri(app, "body", i),
+      face: (i) => this.library.frameUri(app, "face", i),
+    });
     const placed = (img: PlacedImage): MountNode => ({
       kind: "view",
       props: {

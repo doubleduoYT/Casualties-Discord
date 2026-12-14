@@ -60,8 +60,19 @@ export interface StaticLayout {
   face: PlacedImage;
 }
 
+/**
+ * Optional per-frame images (SpriteLibrary.frameUri). With it, each image is
+ * exactly one frame (atlasW = w, offsets 0) instead of the whole atlas
+ * shifted inside its clip box: identical on-screen geometry, a much smaller
+ * decoded bitmap.
+ */
+export interface FrameImages {
+  body(index: number): string;
+  face(index: number): string;
+}
+
 /** Same geometry as PetController/PhoenixRenderer, frozen to one frame, unrotated, unmirrored. */
-export function layoutStaticPose(set: SpriteSet, pose: StaticPose, size: number): StaticLayout {
+export function layoutStaticPose(set: SpriteSet, pose: StaticPose, size: number, frames?: FrameImages): StaticLayout {
   const clip = set.clips[pose.clip] ?? set.clips.idle;
   const bodyFrame = clip?.frames[Math.min(pose.frame, (clip?.frames.length ?? 1) - 1)] ?? 0;
   const b = set.body;
@@ -73,6 +84,15 @@ export function layoutStaticPose(set: SpriteSet, pose: StaticPose, size: number)
   const fh = FACE_H * set.scale * ds;
   const fr = fw / f.frameWidth;
   const faceFrame = set.faceIndex(pose.face);
+  if (frames) {
+    const fx = anchor.x * ds;
+    const fy = anchor.y * ds;
+    return {
+      size,
+      body: { uri: frames.body(bodyFrame), x: 0, y: 0, w: size, h: size, atlasW: size, atlasH: size, offX: 0, offY: 0 },
+      face: { uri: frames.face(faceFrame), x: fx, y: fy, w: fw, h: fh, atlasW: fw, atlasH: fh, offX: 0, offY: 0 },
+    };
+  }
   return {
     size,
     body: {

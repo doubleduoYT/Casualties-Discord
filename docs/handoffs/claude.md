@@ -415,3 +415,23 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
     - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
     - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
     - there are 2 mounts per episode.
+
+## 18. Static pet: per-frame images + lazy atlases (branch `claude/static-frame-images`, from develop `6ced17c`)
+- **Why:** low-end Android (priority 5). The static pet mounted the whole body atlas (576×432 px source), sized and shifted inside a clip box, just to show one 72×72 cell. The same was done for the face atlas. Every pose remount sends and decodes that whole atlas.
+- **Per-frame images.** `SpriteLibrary.frameUri(appearance, kind, index)` encodes one frame as its own indexed PNG, in an LRU of 16. `layoutStaticPose(..., frames)` then gives each image exactly its clip box (`atlasW = w`, offsets 0). The on-screen geometry is unchanged, and the tree shape is unchanged (clip view + image).
+- **Lazy atlases.** Atlas `uri` is now encoded on first read. The animated renderer and the renderer diagnostic still read it; the static path never does.
+- **Measured** in standalone QuickJS (quickjs-emscripten 0.31, cloud x64; **not ARM, not the Phoenix host**): static startup encode went from about 426 ms (3 atlases + geometry) to 57–86 ms (geometry + 2 frames). Encoding all three atlases on demand costs about 315 ms.
+- **Not measured:** the host's decoded bitmap size or memory. That needs a device run.
+- **Tests:**
+  - `tests/client/static-frame-images.test.ts` (3): every body and face frame decodes to exactly its atlas cell's pixels and palette; LRU and clamping; geometry is identical at sizes 40/72/128 with an image area ≥ 8× smaller.
+  - `perf-storage` cache test updated for the lazy encode, and a new test checks that the static path encodes 0 atlases.
+  - `npm run test:all` → vitest 212/212, core 35/35. Production bundle 158942 bytes.
+- **Device check needed:** the pet looks identical (same pose, face position and crispness), and pose changes still show the right frame.
+- **Review fix (Codex, low): frame-cache capacity.** A negative, NaN or infinite `maxFrames` used to make eviction loop forever or never bound the cache. Now the capacity is a constructor argument, `new SpriteLibrary(scale, maxEntries, maxFrames = 16)`. It must be an integer in [1, 256], otherwise a `RangeError` is thrown, and it is fixed for the life of the instance. `frameUri` no longer takes a capacity. A non-finite frame index throws; finite out-of-range indices still clamp. `clear()` also empties the frame cache.
+  - Regression tests (`static-frame-images`, now 5): the invalid values -1, 0, 0.5, 257, NaN and ±Infinity throw, while 1/16/256 are accepted; across 200 interleaved hits and misses at capacity 4 the cache never grows past its capacity and keeps LRU order with hit-refresh; capacity 1 works. Mutation check: replacing the eviction loop with a loose bound fails the test.
+  - Visual output is unchanged: the pixel/palette equality and geometry tests still pass for every frame.
+  - `npm run test:all` → vitest 214/214 (before the develop merge), core passed.
+- **Hardening (owner request):**
+  - The frame-equality test now also checks the **tRNS (transparency) chunk** for every frame of every palette (5 palettes × body + face), and that palette index 0 is fully transparent.
+  - `maxFrames` is now a private field behind a getter, so it is immutable at runtime as well: assignment throws `TypeError` and the bound still holds (new test).
+  - Static frame tests: 6.
