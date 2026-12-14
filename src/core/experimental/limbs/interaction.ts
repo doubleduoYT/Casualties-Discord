@@ -44,8 +44,8 @@ export class CosmeticInteraction {
   readPose(out: Float32Array): Float32Array { return this.#physics.readPose(out); }
 
   /** Caller-authored poses must clear the floor and any configured side walls. */
-  setPose(pose: Float32Array): boolean {
-    return !this.#grabbed && this.#physics.setPosedPose(pose);
+  setPose(pose: Float32Array, sampleSeconds?: number): boolean {
+    return !this.#grabbed && this.#physics.setPosedPose(pose, sampleSeconds);
   }
 
   /** Timestamps use a monotonic clock in seconds. Drag distances are world-space offsets from grab. */
