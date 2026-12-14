@@ -73,18 +73,35 @@ describe("DebouncedStore retry (review: codex)", () => {
 });
 
 describe("SpriteLibrary cache", () => {
-  it("encodes once per palette and evicts least recently used", () => {
+  it("encodes once per palette (on first uri read) and evicts least recently used", () => {
     const lib = new SpriteLibrary(2, 2);
+    const use = (p: string) => {
+      const s = lib.get({ palette: p });
+      void s.body.uri, s.face.uri, s.fx.uri; // the animated renderer reads all three
+      return s;
+    };
     const a = lib.get({ palette: "slate" });
+    expect(lib.encodeCount).toBe(0); // lazy: geometry only until a uri is read
+    use("slate");
     expect(lib.get({ palette: "slate" })).toBe(a);
     expect(lib.encodeCount).toBe(3);
-    lib.get({ palette: "moss" });
-    lib.get({ palette: "slate" });
-    lib.get({ palette: "ember" }); // evicts moss
-    lib.get({ palette: "slate" });
+    use("slate");
+    expect(lib.encodeCount).toBe(3); // read again: cached
+    use("moss");
+    use("slate");
+    use("ember"); // evicts moss
+    use("slate");
     expect(lib.encodeCount).toBe(9);
-    lib.get({ palette: "moss" });
+    use("moss");
     expect(lib.encodeCount).toBe(12);
+  });
+  it("the static path needs no atlas encode: only two single-frame encodes", () => {
+    const lib = new SpriteLibrary();
+    const set = lib.get({ palette: "slate" });
+    lib.frameUri({ palette: "slate" }, "body", set.clips.idle.frames[0]);
+    lib.frameUri({ palette: "slate" }, "face", set.faceIndex("normal"));
+    expect(lib.encodeCount).toBe(0);
+    expect(lib.frameEncodeCount).toBe(2);
   });
   it("custom colours produce a distinct sheet with identical geometry", () => {
     const lib = new SpriteLibrary(2);

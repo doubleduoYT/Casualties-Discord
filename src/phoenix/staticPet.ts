@@ -83,7 +83,12 @@ export class SpritePicture implements PetPicture {
   render({ cfg, presentation, reaction }: PictureContext): PictureContent {
     const pose = staticPoseFor(presentation, reaction);
     const set = this.library.get({ palette: cfg.palette });
-    const L = layoutStaticPose(set, pose, cfg.size);
+    // One frame-sized image per part instead of the clipped atlas (#45: smaller decoded bitmap, no atlas encode).
+    const app = { palette: cfg.palette };
+    const L = layoutStaticPose(set, pose, cfg.size, {
+      body: (i) => this.library.frameUri(app, "body", i),
+      face: (i) => this.library.frameUri(app, "face", i),
+    });
     const placed = (img: PlacedImage): MountNode => ({
       kind: "view",
       props: {
