@@ -107,21 +107,19 @@ export class CosmeticInteraction {
 
   launch(velocity: RootVelocity): boolean {
     if (this.#grabbed || this.mode !== "posed" || !this.#physics.enterRagdoll(velocity)) return false;
-    this.#startEpisode();
+    this.clearClock();
     return true;
+  }
+
+  clearClock(): void {
+    this.#physics.pause();
+    this.#physics.resume();
   }
 
   recover(allowTimeout = false): boolean {
     if (!this.#physics.recover(allowTimeout)) return false;
-    this.#startEpisode();
+    this.clearClock();
     return true;
-  }
-
-  #startEpisode(): void {
-    // Discard fractional debt from the preceding active episode. The
-    // underlying solver leaves it intact for other callers.
-    this.#physics.pause();
-    this.#physics.resume();
   }
 
   /** A held or posed state uses no solver time. An inactive frame emits no transition. */
