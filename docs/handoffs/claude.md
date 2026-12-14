@@ -415,3 +415,51 @@ The contract was approved on #10: `{type:"resupply"}`, which refills only absent
     - settled snapshots present with joint gaps ≤ 0.61 pt at 120 pt/unit, in both facings, with 28 nodes;
     - the art union pokes 0.6 pt below the floor in some settled poses (knee/elbow caps), which `"lift-only"` covers;
     - there are 2 mounts per episode.
+
+## 19. LIMB-RENDER-003 experimental articulated pet renderer (branch `claude/articulated-renderer`, from develop `1ea617a`)
+- **What:** an actual pet renderer, not a diagnostic. With **Pet drawing → Articulated character (experimental)**, the ordinary sprite pet is replaced by the 16-part character during normal use.
+  - Production default stays the legacy sprite (**Still**), which is the explicit compatibility/fallback mode.
+  - The **device-test preview** build defaults to articulated, so the owner sees it without a settings change. A value the user stored earlier still wins.
+- **One lifecycle, one picture.** `StaticPetView` now mounts a `PetPicture`: `SpritePicture` (legacy, output and keys unchanged) or `ArticulatedPicture`. Root polling and retries, generation-guarded taps, the 1 s / 20-per-minute throttle, remover retries and synchronous dispose are shared. Exactly one tree is ever mounted, so the sprite and the character are never shown together.
+- **Poses** (`src/client/render/articulatedPoses.ts`, pure):
+  - stand, walk, sit, rest, sleep, eat, drink, incapacitated, recover, pet.
+  - stand/rest/sleep are the core's canonical presets; the rest are client presentation presets as joint angles on the same rig.
+  - Each (pose, face) pair is grounded on its lowest rotated edge and cached; there are 100 combinations at most.
+  - Every pose, face and facing fits the legacy `size × size` box at `pxPerUnit = 0.88·size` (tested at 40/72/128), so the tap area is unchanged.
+- **Survival mapping:**
+  - dead → incapacitated at 55 % opacity; incapacitated → incapacitated/hurt; sleeping → sleep;
+  - low energy → rest/tired; limp > 0.6 → sit; otherwise stand.
+  - Reactions: ate → eat, drank → drink, recovered → recover, menu pet/toss → pet. Conditions always beat reactions.
+  - Nothing feeds back into the simulation, injury mechanics or the save.
+- **Faces and head:** 10 original procedural faces (normal, happy, sad, tired, hungry, hurt, scared, sleep, eat, bliss). Each expression also tilts the head (up when happy, down when sad or tired).
+- **Facing and stroll (discrete):**
+  - Only with Wander on and Reduced motion and Battery saver off, and only while awake and able.
+  - Every 25–55 s the pet takes one step of 0.35·size. That is one walk picture, then one stand picture 1.5 s later.
+  - At ±1.4·size from home it turns instead (one picture). It never goes left of the screen edge.
+  - This is **not** animation: no tweening, at most 2 remounts per step.
+- **Native rotation** is emitted under the centre-pivot, clockwise-degrees hypothesis that #27 row R and #42 test. **Not device-verified.** If device evidence contradicts it, this renderer stays experimental and off by default.
+- **Continuous animation: not implemented, by design.** Sunbird pin `9823d96`, and Codex's re-check of upstream `1bdb51f` on 2026-12-14, show the mount returns a remover only, raw updates need numeric node ids, and `find`/`onNode` read the mirror. There is no supported, owned, mutable mounted-subtree handle. Discrete stills only.
+- **Not in this PR:**
+  - speech bubble (#22 is not merged; the container box is the same as the sprite's, so the #22 anchor applies unchanged);
+  - drag, throw and ragdoll (gated on #44 device evidence; null-id events are never treated as pet gestures);
+  - palette for the articulated art.
+- **Measured** in standalone QuickJS (quickjs-emscripten 0.31, cloud x64; **not ARM, not the Phoenix host**):
+  - first picture ≈ 2–3 ms;
+  - warm picture ≈ 0.6–0.7 ms (including cold pose builds for new combinations);
+  - `key()` ≈ 5 µs.
+  - No images are encoded in articulated mode; the legacy static path encodes ~57–86 ms on the same harness.
+- **Tests:**
+  - `tests/client/articulated-pet.test.ts` (15):
+    - pure: grounding, caching, distinct poses, canonical match, head tilt and face art, state mapping, box fit;
+    - view: one picture with no images and ≤ 36 nodes, taps, throttle, discrete stroll, edge clamp, mirror, root loss/replacement, dispose;
+    - plugin: articulated mode end-to-end with reload, and production default sprite.
+  - QuickJS smoke (+4 across both bundles): articulated mode mounts once with no `ui.update`, no image nodes and only verified props, taps, unloads clean; default per flavour.
+  - Legacy sprite tests are unchanged and pass.
+- **Device checks needed** (preview artifact):
+  1. the character appears in normal use, in place of the sprite;
+  2. parts are joined in all poses;
+  3. facing mirrors;
+  4. rotations look right;
+  5. there is no flicker or doubled picture on pose change;
+  6. hide, show, reload and channel switches keep exactly one pet;
+  7. tapping opens the menu.

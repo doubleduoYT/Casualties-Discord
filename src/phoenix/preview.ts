@@ -9,4 +9,6 @@ import { startPlugin } from "./plugin";
 import { getPhoenix } from "./sunbird-api";
 
 const px = getPhoenix();
-if (px) startPlugin(px, createPreviewProvider());
+// Device-test preview: the experimental articulated character is the default
+// drawing here (LIMB-RENDER-003); production keeps the legacy sprite default.
+if (px) startPlugin(px, createPreviewProvider(), { defaultRenderMode: "articulated" });

@@ -16,7 +16,7 @@
  * nodes (draft upstream request on issue #13).
  */
 import type { SpriteLibrary } from "../client/sprites/library";
-import { present } from "../client/presentation/mapper";
+import { present, type Presentation } from "../client/presentation/mapper";
 import { layoutStaticPose, RemountThrottle, staticPoseFor, type PlacedImage, type StaticReaction } from "../client/render/staticPose";
 import type { SimulationHost } from "../client/sim/simulationHost";
 import { PROP } from "./renderer";
@@ -37,12 +37,94 @@ export interface StaticPetConfig {
   placement: Placement;
 }
 
+export interface PictureContext {
+  cfg: Readonly<StaticPetConfig>;
+  presentation: Presentation;
+  reaction: StaticReaction;
+}
+
+export interface PictureContent {
+  /** Container size in points; the pet's floor line is the container's bottom edge. */
+  width: number;
+  height: number;
+  /** 0..1, multiplied with the configured opacity. */
+  opacity: number;
+  /** Horizontal shift from the configured x (points), e.g. a stroll step. */
+  dx: number;
+  children: MountNode[];
+}
+
+/**
+ * What the pet looks like. The view owns the whole mount lifecycle (root,
+ * generations, throttle, removers) and mounts exactly one picture at a time,
+ * so two renderers can never be on screen together.
+ */
+export interface PetPicture {
+  /** Suffix of the container's accessibility id, e.g. "static.pet". */
+  readonly id: string;
+  /** Optional discrete state owned by the picture (facing, a stroll step); called once per tick. */
+  advance?(now: number, ctx: PictureContext): void;
+  /** Discrete key: a change triggers exactly one remount. Must be cheap. */
+  key(ctx: PictureContext): string;
+  /** Called only when mounting. */
+  render(ctx: PictureContext): PictureContent;
+}
+
+/** The legacy sprite pet: one body frame and one face frame. */
+export class SpritePicture implements PetPicture {
+  readonly id = "static.pet";
+  constructor(private readonly library: SpriteLibrary) {}
+
+  key({ cfg, presentation, reaction }: PictureContext): string {
+    const pose = staticPoseFor(presentation, reaction);
+    return [pose.clip, pose.frame, pose.face, pose.opacity, cfg.palette].join("|");
+  }
+
+  render({ cfg, presentation, reaction }: PictureContext): PictureContent {
+    const pose = staticPoseFor(presentation, reaction);
+    const set = this.library.get({ palette: cfg.palette });
+    const L = layoutStaticPose(set, pose, cfg.size);
+    const placed = (img: PlacedImage): MountNode => ({
+      kind: "view",
+      props: {
+        [PROP.absolute]: true,
+        [PROP.gravity]: "top|start",
+        [PROP.translateX]: img.x,
+        [PROP.translateY]: img.y,
+        [PROP.width]: img.w,
+        [PROP.height]: img.h,
+        [PROP.clip]: true,
+        [PROP.pointerEvents]: "none",
+        [PROP.accessibilityHidden]: true,
+      },
+      children: [
+        {
+          kind: "image",
+          props: {
+            [PROP.uri]: img.uri,
+            [PROP.width]: img.atlasW,
+            [PROP.height]: img.atlasH,
+            [PROP.absolute]: true,
+            [PROP.gravity]: "top|start",
+            [PROP.translateX]: img.offX,
+            [PROP.translateY]: img.offY,
+            [PROP.pixelate]: true,
+          },
+        },
+      ],
+    });
+    return { width: L.size, height: L.size, opacity: pose.opacity, dx: 0, children: [placed(L.body), placed(L.face)] };
+  }
+}
+
 export interface StaticPetOptions {
   idPrefix: string;
   label: string;
   onTap(): void;
   now?: () => number;
   throttle?: RemountThrottle;
+  /** Defaults to the legacy sprite picture built from the library. */
+  picture?: PetPicture;
 }
 
 const ROOT_POLL_MS = 2000;
@@ -95,13 +177,14 @@ export class StaticPetView {
   private disposed = false;
   private readonly now: () => number;
   private readonly throttle: RemountThrottle;
+  private readonly picture: PetPicture;
   /** Counters for tests and device logs. */
   readonly stats = { mounts: 0, unmounts: 0, throttled: 0, rootWaits: 0, rootChanges: 0, rootLosses: 0, taps: 0, staleTaps: 0, errors: 0, mountFailures: 0, droppedRemovers: 0 };
 
   constructor(
     private readonly px: PhoenixApi,
     private readonly sim: SimulationHost,
-    private readonly library: SpriteLibrary,
+    library: SpriteLibrary,
     private readonly opts: StaticPetOptions,
     cfg: StaticPetConfig,
   ) {
@@ -109,6 +192,7 @@ export class StaticPetView {
     this.cfg = { ...cfg };
     this.now = opts.now ?? (() => Date.now());
     this.throttle = opts.throttle ?? new RemountThrottle();
+    this.picture = opts.picture ?? new SpritePicture(library);
     // No mount here: the first tick() comes after the save is loaded, so the
     // first pose is the real one rather than a fresh pet replaced a second later.
   }
@@ -149,6 +233,11 @@ export class StaticPetView {
     this.tick();
   }
 
+  /** Which picture this view mounts ("static.pet" for the legacy sprite). */
+  get pictureId(): string {
+    return this.picture.id;
+  }
+
   /** A short, explicit reaction pose (eating, being petted). */
   react(reaction: Exclude<StaticReaction, null>, ms = 2500) {
     this.reaction = reaction;
@@ -162,6 +251,7 @@ export class StaticPetView {
     const now = this.now();
     this.drainRetired();
     if (this.reaction && now >= this.reactionUntil) this.reaction = null;
+    if (this.picture.advance && this.cfg.visible) this.picture.advance(now, this.context());
     const key = this.desiredKey();
 
     if (key === null) {
@@ -264,64 +354,36 @@ export class StaticPetView {
     }
   }
 
+  private context(): PictureContext {
+    return { cfg: this.cfg, presentation: present(this.sim.snapshot()), reaction: this.reaction };
+  }
+
   private desiredKey(): string | null {
     const c = this.cfg;
     if (!c.visible) return null;
-    const pose = staticPoseFor(present(this.sim.snapshot()), this.reaction);
-    return [pose.clip, pose.frame, pose.face, pose.opacity, c.palette, Math.round(c.size), Math.round(c.opacity * 100), c.placement, Math.round(c.edgeOffset), Math.round(c.x)].join("|");
+    return [this.picture.key(this.context()), Math.round(c.size), Math.round(c.opacity * 100), c.placement, Math.round(c.edgeOffset), Math.round(c.x)].join("|");
   }
 
   private tree(gen: number): MountNode {
     const c = this.cfg;
-    const pose = staticPoseFor(present(this.sim.snapshot()), this.reaction);
-    const set = this.library.get({ palette: c.palette });
-    const L = layoutStaticPose(set, pose, c.size);
-    const placed = (img: PlacedImage): MountNode => ({
-      kind: "view",
-      props: {
-        [PROP.absolute]: true,
-        [PROP.gravity]: "top|start",
-        [PROP.translateX]: img.x,
-        [PROP.translateY]: img.y,
-        [PROP.width]: img.w,
-        [PROP.height]: img.h,
-        [PROP.clip]: true,
-        [PROP.pointerEvents]: "none",
-        [PROP.accessibilityHidden]: true,
-      },
-      children: [
-        {
-          kind: "image",
-          props: {
-            [PROP.uri]: img.uri,
-            [PROP.width]: img.atlasW,
-            [PROP.height]: img.atlasH,
-            [PROP.absolute]: true,
-            [PROP.gravity]: "top|start",
-            [PROP.translateX]: img.offX,
-            [PROP.translateY]: img.offY,
-            [PROP.pixelate]: true,
-          },
-        },
-      ],
-    });
+    const content = this.picture.render(this.context());
     const bottom = c.placement === "bottom";
     return {
       kind: "view",
       props: {
         [PROP.absolute]: true,
         [PROP.gravity]: bottom ? "bottom|start" : "top|start",
-        [PROP.translateX]: Math.round(c.x),
+        [PROP.translateX]: Math.round(c.x + content.dx),
         [PROP.translateY]: bottom ? -Math.round(c.edgeOffset) : Math.round(c.edgeOffset),
-        [PROP.width]: L.size,
-        [PROP.height]: L.size,
+        [PROP.width]: content.width,
+        [PROP.height]: content.height,
         [PROP.zIndex]: 9000,
-        [PROP.opacity]: Math.max(0, Math.min(1, c.opacity * pose.opacity)),
+        [PROP.opacity]: Math.max(0, Math.min(1, c.opacity * content.opacity)),
         [PROP.hitSlop]: 4,
-        [PROP.accessibilityId]: `${this.opts.idPrefix}static.pet`,
+        [PROP.accessibilityId]: `${this.opts.idPrefix}${this.picture.id}`,
         [PROP.accessibilityLabel]: this.opts.label,
       },
-      children: [placed(L.body), placed(L.face)],
+      children: content.children,
       // Sunbird keeps this callback until the remover runs, and a queued
       // removal is not atomic with a new mount. Only the live generation of a
       // visible, non-disposed pet may act; any older callback is inert.

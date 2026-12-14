@@ -10,7 +10,8 @@ import type { Presentation } from "../presentation/mapper";
 import type { SpriteSet } from "../sprites/library";
 import { BODY_SIZE, FACE_H, FACE_W } from "../sprites/placeholderArt";
 
-export type StaticReaction = "eat" | "pet" | null;
+/** Short explicit reactions. The legacy sprite keeps its old output: drink is shown as eat; recover and walk as the idle pose. */
+export type StaticReaction = "eat" | "drink" | "pet" | "recover" | "walk" | null;
 
 export interface StaticPose {
   clip: string;
@@ -36,6 +37,7 @@ export function staticPoseFor(p: Presentation, reaction: StaticReaction): Static
   if (p.incapacitated) return { clip: "sleep", frame: 0, face: "hurt", opacity: 0.8 };
   if (p.sleeping) return { clip: "sleep", frame: 0, face: "sleep", opacity: 1 };
   if (reaction === "eat") return { clip: "eat", frame: 0, face: "eat", opacity: 1 };
+  if (reaction === "drink") return { clip: "eat", frame: 0, face: "eat", opacity: 1 };
   if (reaction === "pet") return { clip: p.idleClip, frame: 0, face: "happy", opacity: 1 };
   return { clip: p.idleClip, frame: 0, face: EXPRESSION_FACE[p.expression] ?? "normal", opacity: 1 };
 }

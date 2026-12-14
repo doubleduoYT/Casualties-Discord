@@ -19,6 +19,7 @@ import { attachDiscordEvents } from "./discordEvents";
 import { MenuPresenter } from "./menus";
 import { formatDiag, startRendererDiagnostic, type DiagReport, type DiagRun } from "./diagnostic";
 import { PhoenixRenderer } from "./renderer";
+import { ArticulatedPicture } from "./articulatedPet";
 import { StaticPetView } from "./staticPet";
 import { sanitize, settingsSchema, type SettingsValues } from "./settings";
 import type { SimulationProvider } from "./provider";
@@ -48,7 +49,16 @@ export interface PluginHandle {
   };
 }
 
-export function startPlugin(px: PhoenixApi, provider: SimulationProvider): PluginHandle {
+export interface PluginOptions {
+  /**
+   * Default for the "Pet drawing" setting when the user never chose one.
+   * Production keeps the legacy sprite; the device-test preview defaults to
+   * the experimental articulated character so it shows in normal use.
+   */
+  defaultRenderMode?: SettingsValues["renderMode"];
+}
+
+export function startPlugin(px: PhoenixApi, provider: SimulationProvider, options: PluginOptions = {}): PluginHandle {
   const removers: Remover[] = [];
   const store = new DebouncedStore(px.storage, 30);
   const savedLocale = store.read<Locale>(LOCALE_KEY);
@@ -99,6 +109,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       },
       onRenderMode: () => px.ui.toast(i18n.t("settings.renderMode.reload")),
       onPlacement: () => applyPetSettings(),
+      defaultRenderMode: options.defaultRenderMode,
       rendererDiagnostic: () => {
         if (diagRunning || stopped) {
           if (diagRunning) px.ui.toast(i18n.t("diag.busy"));
@@ -151,7 +162,7 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   // ---------------------------------------------------------- renderer + pet
   const lifecycle = new LifecycleHeuristic(Date.now());
   const library = new SpriteLibrary(3);
-  const renderMode = settings.renderMode === "animated" ? "animated" : "static";
+  const renderMode = settings.renderMode === "animated" ? "animated" : settings.renderMode === "articulated" ? "articulated" : "static";
   const staticConfig = () => {
     const s = sanitize(settings);
     return {
@@ -164,10 +175,15 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
       placement: settings.placement === "top" ? ("top" as const) : ("bottom" as const),
     };
   };
-  if (renderMode === "static") {
+  if (renderMode === "static" || renderMode === "articulated") {
     try {
-      staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main") }, staticConfig());
-      px.log.info("[device-validation] pet render mode: static");
+      // Exactly one picture per view: the legacy sprite, or (experimental) the
+      // articulated character. Both share the verified discrete lifecycle.
+      const picture = renderMode === "articulated"
+        ? new ArticulatedPicture({ idPrefix, strollEnabled: () => !!settings.wander && !settings.reducedMotion && !settings.batterySaver })
+        : undefined;
+      staticPet = new StaticPetView(px, sim, library, { idPrefix, label: "pet.body", onTap: () => void menus?.open("main"), picture }, staticConfig());
+      px.log.info(`[device-validation] pet render mode: ${renderMode}${picture ? " (experimental, discrete stills)" : ""}`);
     } catch (err) {
       px.log.warn("pet rendering unavailable, menus only:", String(err));
       staticPet = null;
@@ -285,7 +301,9 @@ export function startPlugin(px: PhoenixApi, provider: SimulationProvider): Plugi
   // ---------------------------------------------------------- notifications
   removers.push(
     sim.onEvent((e: OutcomeEvent) => {
-      if (e.type === "ate" || e.type === "drank") staticPet?.react("eat");
+      if (e.type === "ate") staticPet?.react("eat");
+      if (e.type === "drank") staticPet?.react("drink");
+      if (e.type === "recovered") staticPet?.react("recover");
       staticPet?.tick();
       if (!settings.notifications) return;
       const name = petName();
