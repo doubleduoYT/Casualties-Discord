@@ -325,3 +325,13 @@ describe("skinned articulated pet (fake host)", () => {
     expect(errs).toEqual([]);
   });
 });
+
+it("ships original Frost artwork for all 16 parts and a distinct torso silhouette", () => {
+  const registry = new SkinRegistry();
+  const frost = registry.get("frost")!;
+  const patchwork = registry.get("patchwork")!;
+  expect(Object.keys(frost.semantic.parts)).toHaveLength(16);
+  expect(frost.semantic.parts.leftHand).toBeDefined();
+  expect(frost.semantic.parts.lowerTorso!.base.right.width).toBeGreaterThan(patchwork.semantic.parts.lowerTorso!.base.right.width);
+  expect(frost.textures.get("head/normal.png")!.argb).not.toEqual(patchwork.textures.get("head/normal.png")!.argb);
+});

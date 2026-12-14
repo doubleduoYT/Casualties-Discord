@@ -1,3 +1,4 @@
+import type { BubbleAnchor } from "./speechBubble";
 /**
  * CLIENT-003 static fallback: a visible, still pet on Sunbird 9823d96.
  *
@@ -141,6 +142,7 @@ const MAX_MOUNT_FAILURES = 5;
 const MAX_REMOVE_ATTEMPTS = 3;
 
 interface ActiveMount {
+  anchor: BubbleAnchor;
   gen: number;
   key: string;
   /** Numeric root this tree was mounted under; "alias" when the host has no ui.root(). */
@@ -212,6 +214,10 @@ export class StaticPetView {
     this.picture = opts.picture ?? new SpritePicture(library);
     // No mount here: the first tick() comes after the save is loaded, so the
     // first pose is the real one rather than a fresh pet replaced a second later.
+  }
+
+  get speechAnchor(): BubbleAnchor | null {
+    return this.cfg.visible && this.active?.gen ? this.active.anchor : null;
   }
 
   get config(): Readonly<StaticPetConfig> {
@@ -436,8 +442,12 @@ export class StaticPetView {
     }
     const gen = this.nextGen++;
     let remover: Remover;
+    let anchor: BubbleAnchor;
     try {
-      remover = this.px.ui.mount!(parent === "alias" ? "root" : parent, this.tree(gen));
+      const tree = this.tree(gen);
+      anchor = { visible: true, placement: this.cfg.placement, size: this.cfg.size,
+        x: tree.props![PROP.translateX] as number, edgeOffset: this.cfg.edgeOffset };
+      remover = this.px.ui.mount!(parent === "alias" ? "root" : parent, tree);
     } catch (err) {
       this.stats.errors++;
       this.stats.mountFailures++;
@@ -449,7 +459,7 @@ export class StaticPetView {
       if (this.mountFailures >= MAX_MOUNT_FAILURES) this.px.log.warn(`static pet: ${MAX_MOUNT_FAILURES} mount failures, waiting for a state change`);
       return;
     }
-    this.active = { gen, key, root: parent, remover };
+    this.active = { gen, key, root: parent, remover, anchor };
     this.forceRemount = false;
     this.mountFailures = 0;
     this.failedKey = null;

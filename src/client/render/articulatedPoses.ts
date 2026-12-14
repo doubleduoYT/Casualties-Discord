@@ -1,20 +1,6 @@
-/**
- * Articulated pet pose library (pure; no host APIs).
- *
- * Builds named, grounded pose buffers for the 16-part anatomical rig
- * (src/core/experimental/limbs) and picks one from the existing presentation
- * state. `stand`, `rest` and `sleep` are the core's canonical presets; the
- * other poses are client-side presentation presets expressed as joint angles
- * on the same rig. They are cosmetic only: nothing here feeds back into the
- * survival simulation, injury mechanics or the save.
- *
- * Head movement and expressions are discrete: an expression adds a head
- * angle offset (looking up when happy, down when sad) and swaps the head's
- * face details. Every (pose, expression) buffer is computed once, grounded
- * on its own lowest rotated box edge, and cached; later look-ups allocate
- * nothing.
- */
-import { KinematicModel, POSES, type JointAngles, type PartId as CorePartId } from "../../core/experimental/limbs";
+/** Maps semantic presentation and facial art onto the canonical headless pose sampler. */
+import { KinematicModel } from "../../core/experimental/limbs";
+import { SkeletalAnimator } from "../../core/experimental/limbs/animation";
 import type { Presentation } from "../presentation/mapper";
 import { LIMB_PALETTE, PLACEHOLDER_LIMB_ART, type DetailArt, type PartArt } from "./limbArt";
 
@@ -30,78 +16,6 @@ export type FaceName = typeof FACE_NAMES[number];
 
 /** Short explicit reactions the renderer can show over the idle pose. */
 export type ArticulatedReaction = "eat" | "drink" | "pet" | "recover" | "walk" | null;
-
-interface Preset {
-  /** Root (lowerTorso) angle, radians, counter-clockwise. */
-  rootAngle: number;
-  angles: JointAngles;
-}
-
-/** Client presentation presets (original). Angles are local, radians, CCW; neutral faces +X. */
-const CLIENT_PRESETS: Readonly<Record<Exclude<ArticulatedPoseName, "stand" | "rest" | "sleep">, Preset>> = Object.freeze({
-  walk: {
-    rootAngle: 0,
-    angles: {
-      upperTorso: -0.06, head: 0.04, tail: 0.25,
-      leftUpperArm: -0.45, leftForearm: 0.35, rightUpperArm: 0.45, rightForearm: 0.4,
-      leftThigh: 0.5, leftShin: -0.25, leftFoot: -0.1,
-      rightThigh: -0.35, rightShin: -0.55, rightFoot: 0.35,
-    },
-  },
-  sit: {
-    rootAngle: 0.12,
-    angles: {
-      upperTorso: -0.1, head: -0.02, tail: -0.9,
-      leftUpperArm: 0.35, leftForearm: 0.5, rightUpperArm: 0.3, rightForearm: 0.45,
-      leftThigh: 1.45, leftShin: -0.35, leftFoot: -0.3,
-      rightThigh: 1.5, rightShin: -0.45, rightFoot: -0.3,
-    },
-  },
-  eat: {
-    rootAngle: 0,
-    angles: {
-      upperTorso: -0.18, head: -0.3, tail: 0.3,
-      leftUpperArm: 1.15, leftForearm: 1.5, leftHand: 0.3,
-      rightUpperArm: 1.05, rightForearm: 1.6, rightHand: 0.3,
-      leftThigh: 0.35, leftShin: -0.6, leftFoot: 0.25,
-      rightThigh: 0.3, rightShin: -0.55, rightFoot: 0.25,
-    },
-  },
-  drink: {
-    rootAngle: 0,
-    angles: {
-      upperTorso: 0.08, head: 0.5, tail: 0.15,
-      leftUpperArm: 0.15, leftForearm: 0.2,
-      rightUpperArm: 1.6, rightForearm: 1.25, rightHand: 0.4,
-    },
-  },
-  incapacitated: {
-    rootAngle: -Math.PI / 2,
-    angles: {
-      upperTorso: -0.05, head: -0.45, tail: -1.05,
-      leftUpperArm: 0.3, leftForearm: 0.25, rightUpperArm: -0.25, rightForearm: 0.15,
-      leftHand: -0.2, rightHand: -0.2,
-      leftThigh: 0.15, leftShin: -0.15, rightThigh: 0.35, rightShin: -0.3,
-      leftFoot: 0.4, rightFoot: 0.4,
-    },
-  },
-  recover: {
-    rootAngle: 0,
-    angles: {
-      upperTorso: -0.25, head: 0.1, tail: 0.2,
-      leftUpperArm: 0.85, leftForearm: 0.55, rightUpperArm: -0.3, rightForearm: 0.3,
-      leftThigh: 1.45, leftShin: -1.45, leftFoot: 0.1,
-      rightThigh: 0, rightShin: -1.55, rightFoot: 0.8,
-    },
-  },
-  pet: {
-    rootAngle: 0,
-    angles: {
-      upperTorso: 0.04, head: 0.28, tail: 0.75,
-      leftUpperArm: 0.2, leftForearm: 0.3, rightUpperArm: 0.25, rightForearm: 0.35,
-    },
-  },
-});
 
 /** Head angle offset per face (radians, CCW = look up for a pet facing +X). */
 const HEAD_TILT: Readonly<Record<FaceName, number>> = Object.freeze({
@@ -188,6 +102,7 @@ export function articulatedPoseFor(p: Presentation, reaction: ArticulatedReactio
 export class ArticulatedPoseLibrary {
   readonly model = new KinematicModel();
   private readonly cache = new Map<string, Float32Array>();
+  private readonly animator = new SkeletalAnimator(this.model);
 
   /** Grounded pose buffer for `pose` with the face's head tilt. Do not mutate. */
   get(pose: ArticulatedPoseName, face: FaceName = "normal"): Float32Array {
@@ -205,21 +120,25 @@ export class ArticulatedPoseLibrary {
   }
 
   private build(pose: ArticulatedPoseName, headTilt: number): Float32Array {
-    let rootAngle: number;
-    let angles: JointAngles;
-    if (pose === "stand" || pose === "rest" || pose === "sleep") {
-      rootAngle = POSES[pose].root.angle;
-      angles = POSES[pose].angles;
-    } else {
-      rootAngle = CLIENT_PRESETS[pose].rootAngle;
-      angles = CLIENT_PRESETS[pose].angles;
+    const animator = this.animator;
+    animator.setHeldPose(true);
+    animator.setStance("stand");
+    animator.reconcileAfterPhysics();
+    animator.setHeadTarget(headTilt);
+    switch (pose) {
+      case "eat":
+      case "drink":
+      case "pet":
+        animator.react(pose);
+        break;
+      case "recover":
+        animator.setStance("incapacitated");
+        animator.setStance("stand");
+        break;
+      default:
+        animator.setStance(pose);
     }
-    if (headTilt !== 0) {
-      const head = (angles as Partial<Record<CorePartId, number>>).head ?? 0;
-      angles = { ...angles, head: head + headTilt };
-    }
-    const raw = this.model.forward(angles, { x: 0, y: 0, angle: rootAngle });
-    return this.model.forward(angles, { x: 0, y: -lowestEdge(this.model, raw), angle: rootAngle });
+    return animator.sample(new Float32Array(this.model.rig.parts.length * 3));
   }
 }
 

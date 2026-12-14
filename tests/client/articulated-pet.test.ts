@@ -9,6 +9,7 @@ import { createPreviewProvider } from "../../src/client/dev-mocks/previewProvide
 import { present } from "../../src/client/presentation/mapper";
 import { ARTICULATED_POSE_NAMES, ArticulatedPoseLibrary, articulatedPoseFor, FACE_ART, FACE_NAMES, lowestEdge } from "../../src/client/render/articulatedPoses";
 import { articulatedFrame } from "../../src/client/render/limbArt";
+import { SkeletalAnimator } from "../../src/core/experimental/limbs/animation";
 import { presentPose } from "../../src/client/render/limbPresentation";
 import { SimulationHost } from "../../src/client/sim/simulationHost";
 import { SpriteLibrary } from "../../src/client/sprites/library";
@@ -43,7 +44,10 @@ describe("articulated poses (pure)", () => {
     const keys = ARTICULATED_POSE_NAMES.map((p) => Array.from(lib.get(p), (v) => v.toFixed(3)).join(","));
     expect(new Set(keys).size).toBe(ARTICULATED_POSE_NAMES.length);
     for (const p of ["stand", "rest", "sleep"] as const) {
-      const core = lib.model.pose(p);
+      const animator = new SkeletalAnimator(lib.model);
+      animator.setHeldPose(true);
+      animator.setStance(p);
+      const core = animator.sample(new Float32Array(48));
       lib.get(p).forEach((v, i) => expect(v).toBeCloseTo(core[i], 5));
     }
   });

@@ -213,7 +213,7 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
   }, 30_000);
 
   it("[static (legacy) mode] mounts one visible still pet, never calls ui.update, taps via onPress, cleans up", async () => {
-    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "static" });
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "static", speech: false });
     try {
       frames(40);
       expect(run("__stats.errors")).toEqual([]);
@@ -235,7 +235,7 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
   }, 30_000);
 
   it("[articulated mode, experimental] mounts one articulated character (software rotation: no rotation prop, verified props only), taps via onPress, cleans up", async () => {
-    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated" });
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated", speech: false });
     try {
       frames(40);
       expect(run("__stats.errors")).toEqual([]);
@@ -257,8 +257,23 @@ describe.each(["preview", "production"] as const)("built %s bundle on QuickJS (f
     }
   }, 30_000);
 
+  it("[articulated mode, integrated] shows one Frost pet and one whole greeting, then removes both", async () => {
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated", skin: "frost" });
+    try {
+      frames(40);
+      expect(run("__stats.errors")).toEqual([]);
+      expect(run(`__nodesProps().filter(function(p){ return /articulated\\.pet$/.test(String(p.accessibilityId)); }).length`)).toBe(1);
+      expect(run(`__nodesProps().filter(function(p){ return p.text === "Oh, hello there!"; }).length`)).toBe(1);
+      expect(run("__stats.mounts")).toBe(2);
+      expect(run("__stats.updates")).toBe(0);
+      run("__unload()");
+      pump();
+      expect(run("__nodes()")).toBe(0);
+    } finally { vm.dispose(); }
+  }, 30_000);
+
   it("[articulated mode, skin] the original patchwork skin decodes and draws inside QuickJS: textured parts are images, no rotation prop", async () => {
-    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated", skin: "patchwork" });
+    const { vm, run, pump, frames } = await openSession(bundlePath, {}, { renderMode: "articulated", skin: "patchwork", speech: false });
     try {
       const t0 = Date.now();
       frames(40);

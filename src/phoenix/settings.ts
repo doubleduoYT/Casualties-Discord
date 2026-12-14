@@ -20,6 +20,7 @@ export interface SettingsValues {
   readonly maxFps: "15" | "24" | "30";
   readonly discordEvents: boolean;
   readonly notifications: boolean;
+  readonly speech: boolean;
   /**
    * CLIENT-003: "static" draws the legacy still sprite that Sunbird 9823d96 can show (default, compatibility).
    * "articulated" (experimental, LIMB-RENDER-003) draws the 16-part character as discrete stills.
@@ -30,13 +31,14 @@ export interface SettingsValues {
   /** Articulated renderer: "software" pre-rotates part images (default); "native" uses unverified native rotation. */
   readonly limbRotation: "software" | "native";
   /** Articulated renderer skin: "default" placeholder or a built-in pack. */
-  readonly skin: "default" | "patchwork";
+  readonly skin: "default" | "patchwork" | "frost";
 }
 
 export interface SettingsHandlers {
   onLanguage(v: string): void;
   onPetChange(): void;
   onMotionChange(): void;
+  onSpeech?(v: boolean): void;
   onDiscordEvents(v: boolean): void;
   openMenu(): void;
   resetPosition(): void;
@@ -94,6 +96,7 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       onChange: h.onMotionChange,
     },
     discordEvents: { type: "switch", title: t("settings.discordEvents"), description: t("settings.discordEvents.desc"), default: true, onChange: h.onDiscordEvents },
+    speech: { type: "switch", title: t("settings.speech"), description: t("settings.speech.desc"), default: true, onChange: h.onSpeech },
     notifications: { type: "switch", title: t("settings.notifications"), default: true },
     openMenu: { type: "button", title: t("settings.openMenu"), onPress: h.openMenu },
     resetPosition: { type: "button", title: t("settings.resetPosition"), onPress: h.resetPosition },
@@ -117,6 +120,7 @@ export function settingsSchema(i18n: I18n, h: SettingsHandlers): Record<string, 
       options: [
         { value: "default", label: t("settings.skin.default") },
         { value: "patchwork", label: t("settings.skin.patchwork") },
+        { value: "frost", label: t("settings.skin.frost") },
       ],
       default: "default",
       onChange: h.onPetChange,

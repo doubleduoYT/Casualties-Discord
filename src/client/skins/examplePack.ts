@@ -17,12 +17,13 @@ import { encodeIndexedPng } from "../sprites/png";
 
 /** Index → ARGB. 0 is transparent. */
 const PAL = [0x00000000, 0xff2a9d8f, 0xff1f6f66, 0xffe9c46a, 0xffe76f51, 0xfff4f1de, 0xff264653, 0xfff2a7a0, 0xffffffff];
+const FROST = [0x00000000, 0xff70a6d9, 0xff37547b, 0xfff4d777, 0xffc37dde, 0xffe7f2fb, 0xff263751, 0xffe8a5c3, 0xffffffff];
 const T = 1, TD = 2, O = 3, C = 4, S = 5, D = 6, P = 7, W = 8;
 /** Texture pixels per model unit. */
 const PPU = 160;
 
-function png(c: PixelCanvas): Uint8Array {
-  return encodeIndexedPng({ width: c.width, height: c.height, pixels: c.px, palette: PAL });
+function png(c: PixelCanvas, palette: number[]): Uint8Array {
+  return encodeIndexedPng({ width: c.width, height: c.height, pixels: c.px, palette });
 }
 
 /** A stitched fabric panel: fill, dark outline, a contrasting patch, a dashed seam. */
@@ -107,14 +108,15 @@ export interface SkinPackFiles {
   files: Map<string, Uint8Array>;
 }
 
-let cached: SkinPackFiles | null = null;
+const cached = new Map<boolean, SkinPackFiles>();
 
 /** Builds (once) the example pack's manifest text and files. */
-export function patchworkPack(): SkinPackFiles {
-  if (cached) return cached;
+export function patchworkPack(frost = false): SkinPackFiles {
+  const hit = cached.get(frost);
+  if (hit) return hit;
   const files = new Map<string, Uint8Array>();
   const add = (path: string, c: PixelCanvas) => {
-    files.set(path, png(c));
+    files.set(path, png(c, frost ? FROST : PAL));
     return path;
   };
   const limb = (name: string, wU: number, lU: number, patch: number, seed: number) => add(`limbs/${name}.png`, panel(...dims(wU, lU), patch, seed));
@@ -146,13 +148,19 @@ export function patchworkPack(): SkinPackFiles {
     parts[`left${seg}`] = look;
     parts[`right${seg}`] = look;
   });
-  // Hands are deliberately absent: the renderer falls back to the placeholder.
+  // Patchwork deliberately exercises missing fingers. Frost draws all 16 parts.
+  if (frost) {
+    const hands = { base: { right: img(limb("hand", 0.062, 0.064, O, 7), 0.062, 0.064) } };
+    parts.leftHand = parts.rightHand = hands;
+    parts.lowerTorso = { base: { right: img(limb("frost-torso", 0.20, 0.16, C, 4), 0.20, 0.16) } };
+  }
   const textures = [...files].map(([path, bytes]) => {
     const pixelWidth = (bytes[16] << 24 | bytes[17] << 16 | bytes[18] << 8 | bytes[19]) >>> 0;
     const pixelHeight = (bytes[20] << 24 | bytes[21] << 16 | bytes[22] << 8 | bytes[23]) >>> 0;
     return { path, pixelWidth, pixelHeight, byteLength: bytes.length };
   });
   const manifest = JSON.stringify({ version: 1, textures, parts });
-  cached = { manifest, files };
-  return cached;
+  const pack = { manifest, files };
+  cached.set(frost, pack);
+  return pack;
 }

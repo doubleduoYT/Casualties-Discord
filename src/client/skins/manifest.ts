@@ -64,7 +64,7 @@ export function loadSkinPack(id: string, manifestText: string, files: ReadonlyMa
   }
 
   // The files given: count, size, and the core's path rules.
-  if (files.size > CLIENT_SKIN_LIMITS.files) errors.push(`more than ${CLIENT_SKIN_LIMITS.files} files`);
+  if (files.size > CLIENT_SKIN_LIMITS.files) return { ok: false, errors: [`more than ${CLIENT_SKIN_LIMITS.files} files`] };
   let totalBytes = 0;
   for (const [p, b] of files) {
     try {

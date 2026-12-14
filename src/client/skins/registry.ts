@@ -6,7 +6,7 @@
 import { patchworkPack } from "./examplePack";
 import { loadSkinPack, type LoadedSkin } from "./manifest";
 
-export const BUILT_IN_SKIN_IDS = Object.freeze(["default", "patchwork"] as const);
+export const BUILT_IN_SKIN_IDS = Object.freeze(["default", "patchwork", "frost"] as const);
 export type BuiltInSkinId = typeof BUILT_IN_SKIN_IDS[number];
 
 export class SkinRegistry {
@@ -20,7 +20,7 @@ export class SkinRegistry {
   get(id: string | undefined): LoadedSkin | null {
     if (!id || id === "default" || !(BUILT_IN_SKIN_IDS as readonly string[]).includes(id)) return null;
     if (this.loaded.has(id)) return this.loaded.get(id)!;
-    const pack = id === "patchwork" ? patchworkPack() : null;
+    const pack = patchworkPack(id === "frost");
     let skin: LoadedSkin | null = null;
     if (pack) {
       const r = loadSkinPack(id, pack.manifest, pack.files);
