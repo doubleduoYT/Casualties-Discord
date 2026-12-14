@@ -1,6 +1,6 @@
 import { SkeletalAnimator, type CharacterAction, type CharacterClip, type CharacterStance } from "./animation";
 import { CosmeticInteraction, type InteractionTransition } from "./interaction";
-import { POSE_STRIDE, type KinematicModel } from "./index";
+import { POSE_STRIDE, type KinematicModel, type PartId } from "./index";
 import type { PhysicsOptions, RootVelocity } from "./physics";
 
 export interface PresentationPolicy {
@@ -122,7 +122,8 @@ export class ArticulatedCharacter {
     return true;
   }
 
-  beginGrab(seconds: number): boolean { return this.interaction.beginGrab(seconds); }
+  beginGrab(seconds: number, part?: PartId): boolean { return this.interaction.beginGrab(seconds, part); }
+  interruptRecovery(): boolean { return this.interaction.interruptRecovery(); }
   moveGrab(x: number, y: number, seconds: number): boolean {
     const moved = this.interaction.moveGrab(x, y, seconds);
     if (moved && this.continuous) this.pending = true;
